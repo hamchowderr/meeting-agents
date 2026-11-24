@@ -72,6 +72,7 @@
 # - github.token    → use GITHUB_TOKEN env var instead
 
 sync:
-    # remote: "git+https://github.com/hamchowderr/meeting-agents.git"
+    remote: chowderr/meeting-agents
+# remote: "git+https://github.com/hamchowderr/meeting-agents.git"
 validation:
     on-create: error
