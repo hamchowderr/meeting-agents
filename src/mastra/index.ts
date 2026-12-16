@@ -1,11 +1,15 @@
 import { Mastra } from '@mastra/core'
 import { crmFromEnv } from '../crm/fluentcrm'
+import { pageFetcher } from '../prep/fetch'
+import { Preps } from '../prep/preps'
+import { modelAnalyst, prepSheetAgent } from '../prep/sheet'
 import { recallFromEnv } from '../recall/client'
 import { Calls } from '../sales/calls'
 import { modelExtractor, salesCallAgent } from '../sales/extract'
 import { meetingSummaryAgent, modelSummarizer } from '../sales/summary'
 import { slackFromEnv } from '../notify/slack'
 import { callStoreFromEnv } from '../store/calls-db'
+import { prepStoreFromEnv } from '../store/preps-db'
 import { salesRoutes } from './routes'
 
 /**
@@ -31,18 +35,22 @@ export const calls = new Calls({
   botName: process.env.BOT_NAME || undefined,
 })
 
+/** Prep sheets: one per booking, made a few minutes after it. */
+export const preps = new Preps({ crm: crmFromEnv(), fetchPage: pageFetcher(), analyst: modelAnalyst(), store: prepStoreFromEnv() })
+
 // Bring back saved calls (scheduled bots, transcripts, notes) before serving.
 const loaded = await calls.load().catch((e) => {
   console.error('loading saved calls failed', e instanceof Error ? e.message : String(e))
   return 0
 })
 console.log(`meeting agents: ${loaded} saved calls loaded`)
+await preps.load().catch((e) => console.error('loading prep sheets failed', e instanceof Error ? e.message : String(e)))
 
 export const mastra = new Mastra({
-  agents: { salesCallAgent, meetingSummaryAgent },
+  agents: { salesCallAgent, meetingSummaryAgent, prepSheetAgent },
   server: {
     port: Number(process.env.PORT ?? 4111),
     host: process.env.HOST ?? '0.0.0.0',
-    apiRoutes: salesRoutes(calls),
+    apiRoutes: salesRoutes(calls, { preps }),
   },
 })

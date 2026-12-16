@@ -23,6 +23,17 @@ prospect's own numbers on the bot's camera.
 Calls are kept in memory in Phase 1, so a restart forgets them. Call history goes to
 Doltgres in Phase 2.
 
+## Prep sheets
+
+Every booking on a seller's intro-call event also queues a prep sheet (`src/prep/`), with or without a meeting link:
+
+1. Six minutes after the booking (one minute when the call is under 15 minutes away) it reads the contact's `form_*` and `enrich_*` fields from FluentCRM.
+2. It reads the prospect's home page and up to five inner pages: contact, pricing, team, services, about, careers. Only public addresses on standard ports are contacted, checked again on every redirect. Forms are never submitted.
+3. The `prep-sheet` agent lists likely sales problems. It has no tools and sees only website text, never the form answers. Code drops any problem whose quote is not on a page, and any sentence with a number that is not.
+4. `src/prep/playbook.ts` supplies the questions, the starting guesses and the offer for the industry.
+
+The model is asked at most 10 times a day, and a review of the same website is reused for seven days. Without a website, the CRM or the model, the sheet is still made and says what is missing. Sheets are saved beside the calls in `DATABASE_URL`.
+
 ## Layout
 
 | Path | What |
@@ -33,6 +44,7 @@ Doltgres in Phase 2.
 | `src/sales/calls.ts` | Live calls: bot start, utterances, one extraction pass at a time |
 | `src/mastra/routes.ts` | Owner API, prospect screen stream, Recall webhook, web app files |
 | `src/mastra/tools/recall.ts` | Tools so other agents can send the bot to a meeting |
+| `src/prep/` | Prep sheets: page fetcher, website reader, playbook, agent and checks, queue |
 | `src/auth/` | Seller sign-in: emailed code through the hub, signed cookie |
 | `src/sales/model.ts` | The model switch: Claude Haiku 5.5, or AIMock with `USE_AIMOCK=true` |
 | `fixtures/` | AIMock answers for the sales-call agent |

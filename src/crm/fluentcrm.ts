@@ -30,6 +30,19 @@ export async function contactId(api: CrmApi, email: string, name: string): Promi
   return (await api<{ contact: { id: number } }>('POST', '/subscribers', { email: lower, first_name: first ?? '', last_name: rest.join(' '), status: 'transactional' })).contact.id
 }
 
+/** The contact's filled-in custom fields by email. Reads only; an unknown email gives an empty record. */
+export async function contactFields(api: CrmApi, email: string): Promise<Record<string, string>> {
+  const lower = email.trim().toLowerCase()
+  const found = await api<{ subscribers: { data: { email: string; custom_fields?: unknown }[] } }>('GET', `/subscribers?search=${encodeURIComponent(lower)}&per_page=10&custom_fields=true`)
+  const raw = found.subscribers.data.find((s) => s.email.toLowerCase() === lower)?.custom_fields
+  // FluentCRM sends [] when a contact has no custom fields.
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  return Object.fromEntries(Object.entries(raw).flatMap(([k, v]) => {
+    const text = (Array.isArray(v) ? v.join(', ') : String(v ?? '')).trim()
+    return text ? [[k, text]] : []
+  }))
+}
+
 /** The tag's id by exact title, created when missing. */
 export async function tagId(api: CrmApi, title: string): Promise<number> {
   const found = await api<{ tags: { data: { id: number; title: string }[] } }>('GET', `/tags?search=${encodeURIComponent(title)}&per_page=50`)

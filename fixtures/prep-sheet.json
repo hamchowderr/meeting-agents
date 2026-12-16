@@ -1,0 +1,14 @@
+{
+  "fixtures": [
+    {
+      "match": {
+        "userMessage": "Website: ridge.example",
+        "systemMessage": "You prepare a seller of automation services",
+        "responseFormat": "json_schema"
+      },
+      "response": {
+        "content": "{\"industry\":\"roofing\",\"business\":\"Roof replacement in Ridge County\",\"people\":[{\"name\":\"Dana Reed\",\"role\":\"Owner\"}],\"findings\":[{\"problem\":\"speed\",\"title\":\"Leads wait up to 24 hours\",\"why\":\"Buyers may hire whoever answers first.\",\"quote\":\"We will contact you within 24 hours to schedule.\",\"page\":2},{\"problem\":\"reviews\",\"title\":\"Few reviews\",\"why\":\"May cost trust.\",\"quote\":\"We have no reviews at all yet\",\"page\":1}],\"opener\":\"What happens in those 24 hours?\"}"
+      }
+    }
+  ]
+}

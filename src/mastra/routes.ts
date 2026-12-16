@@ -8,6 +8,7 @@ import { type Seller, firstName, sellersFromEnv } from '../auth/sellers'
 import { Codes, clearCookie, sellerFrom, sessionCookie } from '../auth/session'
 import { isFromRecall } from '../recall/verify'
 import { utteranceFrom } from '../recall/transcript'
+import type { Preps } from '../prep/preps'
 import { type Calls, safeEqual } from '../sales/calls'
 import { type CallState, copilotView, prospectView } from '../sales/state'
 
@@ -105,7 +106,7 @@ export async function handleRecallEvent(calls: Calls, ev: RecallEvent): Promise<
   else if (type === 'transcript.failed') calls.transcriptFailed(botId, ev.data?.data?.sub_code ?? null)
 }
 
-export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: SendCode } = {}) {
+export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: SendCode; preps?: Preps } = {}) {
   const webDist = opts.webDist ?? (process.env.WEB_DIST || path.resolve(process.cwd(), 'web/dist'))
   const sendCode = opts.sendCode ?? mailerFromEnv()
   const codes = new Codes()
@@ -333,11 +334,14 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
         if (!parsed.success) return c.json({ error: 'invalid', message: parsed.error.issues[0]?.message ?? 'Invalid input' }, 400)
         const b = parsed.data
         if (b.status === 'cancelled') {
+          await opts.preps?.cancelBooking(b.bookingId)
           const s = await calls.cancelBooking(b.bookingId)
           return c.json({ ok: true, call: s?.id ?? null, status: s?.status ?? 'none' })
         }
         const seller = sellersFromEnv().find((s) => firstName(s).toLowerCase() === b.seller.toLowerCase())
         if (!seller) return c.json({ error: 'unknown_seller', message: `No seller named ${b.seller}` }, 422)
+        // Before the bot: a phone booking has no link, and a Recall error must not cost the seller the sheet.
+        await opts.preps?.book({ bookingId: b.bookingId, seller, name: b.prospectName, email: b.prospectEmail, startAt: b.startAt ? Date.parse(b.startAt) : null })
         const link = meetingLink.safeParse(b.meetingUrl ?? '')
         if (!link.success) return c.json({ ok: true, skipped: 'no_meeting_link' })
         if (!b.startAt) return c.json({ error: 'invalid', message: 'startAt is required' }, 400)
