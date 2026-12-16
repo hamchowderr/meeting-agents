@@ -3,7 +3,7 @@ import { type CrmApi, writeMeetingNote } from '../crm/fluentcrm'
 import { type RecordRule, decide, deduplicationKey, eventFacts, externalGuests, sameMeeting } from '../recall/calendar'
 import { type RecallCalendar, type RecallClient, RecallError, createBotBody, readableTranscript } from '../recall/client'
 import type { Utterance } from '../recall/transcript'
-import type { SendDm } from '../notify/slack'
+import type { Notify } from '../notify/notices'
 import type { CallStore, StoredCall } from '../store/calls-db'
 import { type Extractor, isRep } from './extract'
 import { type CallState, type Notes, applyExtraction } from './state'
@@ -35,7 +35,8 @@ export type CallsOptions = {
   crm?: CrmApi | null
   summarizer?: Summarizer
   /** DMs the call's rep the live-screen link when the bot gets into the meeting. */
-  dm?: SendDm | null
+  /** The rep's notices: kept in the app, copied to Slack where the rep has it. */
+  notify?: Notify | null
   /** The rep who owns a synced calendar's mailbox; calendars of anyone else get no bots. */
   repForMailbox?: (email: string) => { name: string; email: string } | undefined
   /** Which synced calendar events get a bot. Without it, calendars sync but get no bots. */
@@ -327,9 +328,14 @@ export class Calls {
     const before = this.calendars.get(calendarId)
     const cal = await this.opts.recall.getCalendar(calendarId)
     this.calendars.set(calendarId, cal)
-    if (cal.status === 'disconnected' && before?.status !== 'disconnected' && cal.platform_email && this.opts.dm) {
+    if (cal.status === 'disconnected' && before?.status !== 'disconnected' && cal.platform_email && this.opts.notify) {
+      const mailbox = cal.platform_email.toLowerCase()
+      const rep = this.opts.repForMailbox?.(mailbox)?.email ?? mailbox
       await this.opts
-        .dm(cal.platform_email.toLowerCase(), `Your calendar (${cal.platform_email}) disconnected from the sales co-pilot, so booked meetings won't get the notetaker. Reconnect it from the co-pilot.`)
+        .notify(rep, {
+          kind: 'calendar_disconnected',
+          text: `Your calendar (${cal.platform_email}) disconnected from the sales co-pilot, so booked meetings won't get the notetaker. Reconnect it from the co-pilot.`,
+        })
         .catch(() => {})
     }
     return cal
@@ -480,13 +486,13 @@ export class Calls {
   /** The rep's live-screen link, once per call, as soon as the bot is in the meeting or its waiting room. */
   async sendLink(id: string): Promise<void> {
     const e = this.calls.get(id)
-    if (!e || !this.opts.dm || e.state.linkSentAt) return
+    if (!e || !this.opts.notify || e.state.linkSentAt) return
     this.update(id, { linkSentAt: Date.now() })
     const s = e.state
     const who = s.prospect ? ` with ${s.prospect}` : ''
     const waiting = s.status === 'waiting' ? ' It is in the waiting room: admit it.' : ''
     try {
-      await this.opts.dm(s.rep.email, `Your notetaker is in the meeting${who}.${waiting} Live screen: ${this.opts.publicUrl}/app/live/${id}`)
+      await this.opts.notify(s.rep.email, { kind: 'bot_in', text: `Your notetaker is in the meeting${who}.${waiting} Live screen:`, callId: id, link: `${this.opts.publicUrl}/app/live/${id}` })
     } catch (err) {
       console.error('live-screen link not sent', { callId: id, error: err instanceof Error ? err.message : String(err) })
     }
@@ -553,6 +559,10 @@ export class Calls {
         }
       }
       this.update(id, { notes: { status: 'done', summary, transcript, crm, error } })
+      const who = e.state.prospect ? ` with ${e.state.prospect}` : ''
+      await this.opts
+        .notify?.(e.state.rep.email, { kind: 'notes_ready', text: `Notes from your meeting${who} are ready${crm === 'written' ? ' and saved in the CRM' : ''}.`, callId: id, link: `${this.opts.publicUrl}/app/live/${id}` })
+        .catch(() => {})
     } catch (err) {
       this.update(id, { notes: { ...emptyNotes(), status: 'failed', error: err instanceof Error ? err.message : String(err) } })
     }

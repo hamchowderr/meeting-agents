@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { salesRoutes } from '../src/mastra/routes'
 import { RecallClient, RecallError, createBotBody, readableTranscript } from '../src/recall/client'
 import { signForTest } from '../src/recall/verify'
+import { Notices } from '../src/notify/notices'
 import { Calls } from '../src/sales/calls'
 import type { Extraction } from '../src/sales/state'
 import type { MeetingSummary } from '../src/sales/summary'
@@ -229,11 +230,12 @@ describe('bookings, webhooks and notes through the API', () => {
   })
 })
 
-describe('the live-screen link in Slack', () => {
-  it('DMs the call rep once, when the bot reaches the waiting room or the meeting', async () => {
+describe('the live-screen link', () => {
+  it('tells the call rep once, in the app and on Slack, when the bot reaches the waiting room or the meeting', async () => {
     const dm = vi.fn(async (_email: string, _text: string) => {})
     const recall = fakeRecall()
-    const calls = new Calls({ recall: recall as never, extractor: async () => none, dm, publicUrl: 'https://sales.example', debounceMs: 0 })
+    const notices = new Notices({ channels: [{ name: 'slack', send: dm, has: (e) => e === 'rep@example.com' }] })
+    const calls = new Calls({ recall: recall as never, extractor: async () => none, notify: notices.notify, publicUrl: 'https://sales.example', debounceMs: 0 })
     const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), prospect: 'Ridge Flooring', rep: { name: 'Sam Rep', email: 'rep@example.com' } })
     calls.botStatus('bot_1', 'joining_call', null)
     expect(dm).not.toHaveBeenCalled()
@@ -244,6 +246,8 @@ describe('the live-screen link in Slack', () => {
     expect(dm.mock.calls[0]![0]).toBe('rep@example.com')
     expect(dm.mock.calls[0]![1]).toContain(`https://sales.example/app/live/${s.id}`)
     expect(dm.mock.calls[0]![1]).toMatch(/waiting room/)
+    const [inApp] = await notices.list('rep@example.com')
+    expect(inApp).toMatchObject({ kind: 'bot_in', callId: s.id, link: `https://sales.example/app/live/${s.id}`, readAt: null })
   })
 
   it('maps sign-in emails to Slack member ids', async () => {

@@ -6,6 +6,7 @@ import { salesRoutes } from '../src/mastra/routes'
 import { type RecordRule, decide, deduplicationKey, eventFacts, meetingPlatform, ruleFromEnv } from '../src/recall/calendar'
 import { RecallClient, type RecallCalendarEvent } from '../src/recall/client'
 import { signForTest } from '../src/recall/verify'
+import { Notices } from '../src/notify/notices'
 import { Calls } from '../src/sales/calls'
 import type { Extraction } from '../src/sales/state'
 import { LibsqlCallStore } from '../src/store/calls-db'
@@ -136,7 +137,7 @@ describe('calendar scheduling through the webhook', () => {
       recall: recall as never,
       extractor: async () => none,
       store,
-      dm,
+      notify: new Notices({ channels: [{ name: 'slack', send: dm, has: () => true }] }).notify,
       publicUrl: 'https://notes.example',
       debounceMs: 0,
       repForMailbox: (m) => repForMailbox(m, [{ name: 'Tylan Miller', email: OWNER, admin: true }], ''),
