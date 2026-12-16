@@ -20,8 +20,8 @@ prospect's own numbers on the bot's camera.
 5. **Math on their screen** turns on the bot's camera page (`/app/screen/:id`, 1280x720):
    only the prospect's own numbers, never estimates, offers or coaching.
 
-Calls are kept in memory in Phase 1, so a restart forgets them. Call history goes to
-Doltgres in Phase 2.
+Calls are saved in libSQL (`DATABASE_URL`), so a restart keeps them. Without it they live in
+memory only.
 
 ## Layout
 
@@ -33,6 +33,10 @@ Doltgres in Phase 2.
 | `src/sales/calls.ts` | Live calls: bot start, utterances, one extraction pass at a time |
 | `src/mastra/routes.ts` | Owner API, prospect screen stream, Recall webhook, web app files |
 | `src/mastra/tools/recall.ts` | Tools so other agents can send the bot to a meeting |
+| `src/store/calls-db.ts` | Saved calls |
+| `src/crm/fluentcrm.ts` | Sign-in emails and meeting notes in FluentCRM |
+| `src/notify/slack.ts` | Slack messages to the seller |
+| `src/sales/summary.ts` | The `meeting-summary` agent and the CRM note |
 | `src/auth/` | Seller sign-in: emailed code through the hub, signed cookie |
 | `src/sales/model.ts` | The model switch: Claude Haiku 5.5, or AIMock with `USE_AIMOCK=true` |
 | `fixtures/` | AIMock answers for the sales-call agent |
