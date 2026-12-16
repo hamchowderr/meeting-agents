@@ -275,3 +275,29 @@ describe('the rename to "rep"', () => {
     expect(upgradeStored(up)).toBe(up)
   })
 })
+
+describe('leaving on its own', () => {
+  it('asks Recall to leave empty, silent or notetaker-only meetings within minutes', () => {
+    const body = createBotBody({ meetingUrl: 'https://meet.google.com/abc', botName: 'b', joinAt: new Date('2026-12-01T15:00:00Z'), transcriptWebhookUrl: 'https://x/h' })
+    expect(body.automatic_leave.waiting_room_timeout).toBe(600)
+    expect(body.automatic_leave.noone_joined_timeout).toBe(600)
+    expect(body.automatic_leave.everyone_left_timeout.timeout).toBe(30)
+    expect(body.automatic_leave.bot_detection.using_participant_names.matches).toEqual(expect.arrayContaining(['notetaker', 'fireflies', 'otter']))
+  })
+
+  it('tells the rep why the bot left when Recall reports a timeout', async () => {
+    const calls = new Calls({ recall: fakeRecall() as never, extractor: async () => none, publicUrl: 'https://sales.example', debounceMs: 0 })
+    const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), rep: { name: 'Sam Rep', email: 'rep@example.com' } })
+    calls.botStatus('bot_1', 'in_waiting_room', null)
+    calls.botStatus('bot_1', 'call_ended', 'timeout_exceeded_waiting_room')
+    expect(calls.get(s.id)).toMatchObject({ status: 'ended', error: expect.stringMatching(/waiting room/) })
+  })
+
+  it('adds no note when the meeting simply ended', async () => {
+    const calls = new Calls({ recall: fakeRecall() as never, extractor: async () => none, publicUrl: 'https://sales.example', debounceMs: 0 })
+    const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), rep: { name: 'Sam Rep', email: 'rep@example.com' } })
+    calls.botStatus('bot_1', 'in_call_recording', null)
+    calls.botStatus('bot_1', 'call_ended', 'call_ended_by_host')
+    expect(calls.get(s.id)).toMatchObject({ status: 'ended', error: null })
+  })
+})

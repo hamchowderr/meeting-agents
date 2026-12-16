@@ -101,6 +101,16 @@ export function crmContact(s: Pick<CallState, 'prospect' | 'prospectEmail' | 'at
   return null
 }
 
+/** Why the bot left by itself, in the rep's words. Other sub codes need no note. */
+export const LEFT_BECAUSE: Record<string, string> = {
+  timeout_exceeded_waiting_room: 'Nobody let the notetaker in from the waiting room, so it left after 10 minutes.',
+  call_ended_by_platform_waiting_room_timeout: 'Teams closed the waiting room before anyone let the notetaker in.',
+  timeout_exceeded_noone_joined: 'Nobody joined the meeting, so the notetaker left after 10 minutes.',
+  timeout_exceeded_only_bots_detected_using_participant_names: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_only_bots_detected_using_participant_events: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_silence_detected: 'The meeting was silent for 10 minutes, so the notetaker left.',
+}
+
 const FINAL: CallState['status'][] = ['ended', 'cancelled', 'failed']
 
 /** Join message posted in the meeting chat: people know the call is recorded. */
@@ -493,7 +503,12 @@ export class Calls {
     // A late "joining" never moves a call back from live or ended.
     const order = ['scheduled', 'joining', 'waiting', 'live', 'ended', 'failed']
     if (order.indexOf(next) < order.indexOf(s.status) && next !== 'failed') return
-    this.update(s.id, { status: next, ...(code === 'fatal' && { error: `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }) })
+    const left = code === 'call_ended' && subCode ? LEFT_BECAUSE[subCode] : undefined
+    this.update(s.id, {
+      status: next,
+      ...(code === 'fatal' && { error: `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }),
+      ...(left && { error: left }),
+    })
     if (next === 'waiting' || next === 'live') void this.sendLink(s.id)
   }
 
