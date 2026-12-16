@@ -46,7 +46,7 @@ describe('Recall client', () => {
   it('asks for low-latency streaming transcription and a 4-core webpage camera', () => {
     const body = createBotBody({ meetingUrl: 'https://meet.google.com/abc-defg-hij', botName: "Tylan's notetaker", transcriptWebhookUrl: 'https://x/hook', cameraPageUrl: 'https://x/screen', joinAt: new Date('2026-12-01T15:00:00Z') })
     expect(body.recording_config.transcript.provider.recallai_streaming).toEqual({ mode: 'prioritize_low_latency', language_code: 'en' })
-    expect(body.recording_config.realtime_endpoints).toEqual([{ type: 'webhook', url: 'https://x/hook', events: ['transcript.data'] }])
+    expect(body.recording_config.realtime_endpoints).toEqual([{ type: 'webhook', url: 'https://x/hook', events: ['transcript.data', 'participant_events.speech_on', 'participant_events.speech_off'] }])
     expect(body.output_media?.camera.config.url).toBe('https://x/screen')
     expect(body.variant?.google_meet).toBe('web_4_core')
   })

@@ -3,6 +3,7 @@ import { type CrmApi, writeMeetingNote } from '../crm/fluentcrm'
 import { type RecordRule, decide, deduplicationKey, eventFacts, externalGuests, sameMeeting } from '../recall/calendar'
 import { type RecallCalendar, type RecallClient, RecallError, createBotBody, readableTranscript } from '../recall/client'
 import type { Utterance } from '../recall/transcript'
+import { type SpeechEvent, applySpeech } from './talktime'
 import type { SendDm } from '../notify/slack'
 import type { CallStore, StoredCall } from '../store/calls-db'
 import { type Extractor, isRep } from './extract'
@@ -572,6 +573,14 @@ export class Calls {
       e.timer = null
       void this.extract(id)
     }, this.opts.debounceMs ?? 1200)
+  }
+
+  /** A speech_on / speech_off from Recall: talk time only, no extraction. */
+  speech(id: string, ev: SpeechEvent) {
+    const e = this.calls.get(id)
+    if (!e) return
+    const talk = applySpeech(e.state.talk ?? {}, ev)
+    this.update(id, { talk, talkAt: Math.max(e.state.talkAt ?? 0, ev.at) })
   }
 
   /** Runs one pass over the lines not yet seen; if more arrive meanwhile, runs again after. */

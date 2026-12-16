@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { LEVERS } from './levers'
 import { salesCallModel } from './model'
 import { type CallState, type Extraction, STEPS } from './state'
+export { isRep } from './rep'
 
 const lever = z.enum(LEVERS)
 
@@ -83,12 +84,6 @@ export function promptFor(s: CallState, fromIndex: number): string {
     .join('\n\n')
 }
 
-export function isRep(u: { speaker: string; isHost: boolean }, repName: string): boolean {
-  // The rep is matched by first name in the meeting; with no name, the meeting host is the rep.
-  const first = repName.trim().split(/\s+/)[0]?.toLowerCase()
-  if (!first) return u.isHost
-  return u.speaker.toLowerCase().includes(first)
-}
 
 export type Extractor = (s: CallState, fromIndex: number) => Promise<Extraction>
 
