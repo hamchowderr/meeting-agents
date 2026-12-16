@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { mailerFromEnv, type SendCode } from '../auth/mail'
 import { type Rep, firstName, repsFromEnv } from '../auth/reps'
 import { Codes, clearCookie, repFrom, sessionCookie } from '../auth/session'
+import type { Notices } from '../notify/notices'
 import { isMeetingLink } from '../recall/platform'
 import { isFromRecall } from '../recall/verify'
 import { utteranceFrom } from '../recall/transcript'
@@ -119,7 +120,7 @@ export async function handleRecallEvent(calls: Calls, ev: RecallEvent): Promise<
   else if (type === 'transcript.failed') calls.transcriptFailed(botId, ev.data?.data?.sub_code ?? null)
 }
 
-export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: SendCode } = {}) {
+export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: SendCode; notices?: Notices } = {}) {
   const webDist = opts.webDist ?? (process.env.WEB_DIST || path.resolve(process.cwd(), 'web/dist'))
   const sendCode = opts.sendCode ?? mailerFromEnv()
   const codes = new Codes()
@@ -278,6 +279,28 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
     }),
 
     // The rep's connected calendars (Recall Calendar V2), as last synced.
+    // The signed-in rep's notices, newest first, and marking one read.
+    registerApiRoute('/notices', {
+      method: 'GET',
+      ...open,
+      handler: async (c) => {
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        const list = opts.notices ? await opts.notices.list(rep.email) : []
+        return c.json({ unread: list.filter((n) => !n.readAt).length, notices: list })
+      },
+    }),
+    registerApiRoute('/notices/:id/read', {
+      method: 'POST',
+      ...open,
+      handler: async (c) => {
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        const n = await opts.notices?.markRead(rep.email, c.req.param('id'))
+        return n ? c.json(n) : c.json({ error: 'not_found' }, 404)
+      },
+    }),
+
     registerApiRoute('/calendars', {
       method: 'GET',
       ...open,

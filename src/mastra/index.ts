@@ -6,6 +6,7 @@ import { recallFromEnv } from '../recall/client'
 import { Calls } from '../sales/calls'
 import { modelExtractor, salesCallAgent } from '../sales/extract'
 import { meetingSummaryAgent, modelSummarizer } from '../sales/summary'
+import { Notices, noticeStoreFromEnv } from '../notify/notices'
 import { slackFromEnv } from '../notify/slack'
 import { callStoreFromEnv } from '../store/calls-db'
 import { salesRoutes } from './routes'
@@ -23,13 +24,16 @@ import { salesRoutes } from './routes'
  */
 const publicUrl = (process.env.PUBLIC_URL || `http://localhost:${process.env.PORT ?? 4111}`).replace(/\/$/, '')
 
+const slack = slackFromEnv()
+export const notices = new Notices({ store: noticeStoreFromEnv(), channels: slack ? [slack] : [] })
+
 export const calls = new Calls({
   recall: recallFromEnv(),
   extractor: modelExtractor(),
   summarizer: modelSummarizer(),
   store: callStoreFromEnv(),
   crm: crmFromEnv(),
-  dm: slackFromEnv(),
+  notify: notices.notify,
   publicUrl,
   botName: process.env.BOT_NAME || undefined,
   repForMailbox: (email) => repForMailbox(email),
@@ -48,6 +52,6 @@ export const mastra = new Mastra({
   server: {
     port: Number(process.env.PORT ?? 4111),
     host: process.env.HOST ?? '0.0.0.0',
-    apiRoutes: salesRoutes(calls),
+    apiRoutes: salesRoutes(calls, { notices }),
   },
 })

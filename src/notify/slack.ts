@@ -29,6 +29,9 @@ export function slackDm(token: string, users: Map<string, string>, fetchImpl: ty
   }
 }
 
-export function slackFromEnv(env: NodeJS.ProcessEnv = process.env): SendDm | null {
-  return env.SLACK_BOT_TOKEN ? slackDm(env.SLACK_BOT_TOKEN, parseSlackUsers(env.SLACK_USERS)) : null
+/** The Slack copy of a rep's notices: only reps listed in SLACK_USERS get one. */
+export function slackFromEnv(env: NodeJS.ProcessEnv = process.env): { name: string; send: SendDm; has: (email: string) => boolean } | null {
+  if (!env.SLACK_BOT_TOKEN) return null
+  const users = parseSlackUsers(env.SLACK_USERS)
+  return { name: 'slack', send: slackDm(env.SLACK_BOT_TOKEN, users), has: (email) => users.has(email.toLowerCase()) }
 }
