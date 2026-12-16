@@ -210,6 +210,18 @@ describe('bookings, webhooks and notes through the API', () => {
     expect(crm.log.find((c) => c.path === '/subscribers/sync-segments')!.body).toEqual({ type: 'tags', subscribers: [42], attach: [7], detach: [] })
   })
 
+  it('writes the note to the guest who actually spoke when the invitee never joined', async () => {
+    const { call } = (await (await book({ ...booking, prospectEmail: 'owner@ridge.example', startAt: inAnHour() })).json()) as { call: string }
+    calls.addUtterance(call, { speakerId: 2, speaker: 'Marcus Reed', isHost: false, text: 'Happy to be here', at: 3, email: 'marcus@ridge.example' })
+    expect(calls.get(call)!.attendees).toEqual([{ name: 'Marcus Reed', email: 'marcus@ridge.example' }])
+    await app.request('/recall/webhook', signed({ event: 'recording.done', data: { data: { code: 'done' }, recording: { id: 'rec_1' }, bot: { id: 'bot_1' } } }))
+    await app.request('/recall/webhook', signed({ event: 'transcript.done', data: { data: { code: 'done' }, transcript: { id: 'tr_1' }, recording: { id: 'rec_1' }, bot: { id: 'bot_1' } } }))
+    await vi.waitFor(() => expect(calls.get(call)!.notes?.status).toBe('done'))
+    const searches = crm.log.filter((c) => c.path.startsWith('/subscribers?search')).map((c) => decodeURIComponent(c.path))
+    expect(searches.some((p) => p.includes('marcus@ridge.example'))).toBe(true)
+    expect(searches.some((p) => p.includes('owner@ridge.example'))).toBe(false)
+  })
+
   it('records a failed transcript without touching the CRM', async () => {
     const { call } = (await (await book({ ...booking, startAt: inAnHour() })).json()) as { call: string }
     await app.request('/recall/webhook', signed({ event: 'transcript.failed', data: { data: { code: 'failed', sub_code: 'audio_empty' }, bot: { id: 'bot_1' } } }))
@@ -265,5 +277,31 @@ describe('the rename to "rep"', () => {
     expect(up.state).not.toHaveProperty('seller')
     expect(up.state.transcript).toEqual([{ speaker: 'Sam', text: 'hi', rep: true }, { speaker: 'Marcus', text: 'yo' }])
     expect(upgradeStored(up)).toBe(up)
+  })
+})
+
+describe('leaving on its own', () => {
+  it('asks Recall to leave empty, silent or notetaker-only meetings within minutes', () => {
+    const body = createBotBody({ meetingUrl: 'https://meet.google.com/abc', botName: 'b', joinAt: new Date('2026-12-01T15:00:00Z'), transcriptWebhookUrl: 'https://x/h' })
+    expect(body.automatic_leave.waiting_room_timeout).toBe(600)
+    expect(body.automatic_leave.noone_joined_timeout).toBe(600)
+    expect(body.automatic_leave.everyone_left_timeout.timeout).toBe(30)
+    expect(body.automatic_leave.bot_detection.using_participant_names.matches).toEqual(expect.arrayContaining(['notetaker', 'fireflies', 'otter']))
+  })
+
+  it('tells the rep why the bot left when Recall reports a timeout', async () => {
+    const calls = new Calls({ recall: fakeRecall() as never, extractor: async () => none, publicUrl: 'https://sales.example', debounceMs: 0 })
+    const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), rep: { name: 'Sam Rep', email: 'rep@example.com' } })
+    calls.botStatus('bot_1', 'in_waiting_room', null)
+    calls.botStatus('bot_1', 'call_ended', 'timeout_exceeded_waiting_room')
+    expect(calls.get(s.id)).toMatchObject({ status: 'ended', error: expect.stringMatching(/waiting room/) })
+  })
+
+  it('adds no note when the meeting simply ended', async () => {
+    const calls = new Calls({ recall: fakeRecall() as never, extractor: async () => none, publicUrl: 'https://sales.example', debounceMs: 0 })
+    const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), rep: { name: 'Sam Rep', email: 'rep@example.com' } })
+    calls.botStatus('bot_1', 'in_call_recording', null)
+    calls.botStatus('bot_1', 'call_ended', 'call_ended_by_host')
+    expect(calls.get(s.id)).toMatchObject({ status: 'ended', error: null })
   })
 })

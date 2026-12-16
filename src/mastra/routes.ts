@@ -10,6 +10,7 @@ import type { Notices } from '../notify/notices'
 import { isMeetingLink } from '../recall/platform'
 import { isFromRecall } from '../recall/verify'
 import { utteranceFrom } from '../recall/transcript'
+import { speechFrom } from '../sales/talktime'
 import { type Calls, safeEqual } from '../sales/calls'
 import { type CallState, copilotView, prospectView } from '../sales/state'
 
@@ -369,6 +370,8 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
         const parsed = utteranceFrom(body)
         // Answer at once; the extraction runs after the response.
         if (parsed) calls.addUtterance(id, parsed.utterance)
+        const speech = speechFrom(body)
+        if (speech) calls.speech(id, speech)
         return c.json({ ok: true })
       },
     }),

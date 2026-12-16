@@ -4,6 +4,7 @@ import { type RecordRule, decide, deduplicationKey, eventFacts, externalGuests, 
 import { type RecallCalendar, type RecallClient, RecallError, createBotBody, readableTranscript } from '../recall/client'
 import type { Utterance } from '../recall/transcript'
 import type { Notify } from '../notify/notices'
+import { type SpeechEvent, applySpeech } from './talktime'
 import type { CallStore, StoredCall } from '../store/calls-db'
 import { type Extractor, isRep } from './extract'
 import { type CallState, type Notes, applyExtraction } from './state'
@@ -80,6 +81,36 @@ export function upgradeStored(row: StoredCall): StoredCall {
   const { seller: rep, transcript, ...rest } = state
   const lines = (transcript as Record<string, unknown>[]).map(({ seller: flag, ...u }) => (flag === undefined ? u : { ...u, rep: flag }))
   return { ...row, state: { ...rest, rep, transcript: lines } as unknown as CallState }
+}
+
+/** Why the bot left by itself, in the rep's words. Other sub codes need no note. */
+export const LEFT_BECAUSE: Record<string, string> = {
+  timeout_exceeded_waiting_room: 'Nobody let the notetaker in from the waiting room, so it left after 10 minutes.',
+  call_ended_by_platform_waiting_room_timeout: 'Teams closed the waiting room before anyone let the notetaker in.',
+  timeout_exceeded_noone_joined: 'Nobody joined the meeting, so the notetaker left after 10 minutes.',
+  timeout_exceeded_only_bots_detected_using_participant_names: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_only_bots_detected_using_participant_events: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_silence_detected: 'The meeting was silent for 10 minutes, so the notetaker left.',
+}
+
+/** A guest's first matched line adds them to the call's attendees; returns null when nothing changes. */
+export function addAttendee(list: NonNullable<CallState['attendees']>, u: Utterance, repEmail: string, internalDomains: string[] = []): CallState['attendees'] | null {
+  if (u.rep || !u.email || u.email === repEmail.toLowerCase()) return null
+  if (internalDomains.some((d) => u.email!.endsWith(`@${d.toLowerCase()}`))) return null
+  if (list.some((a) => a.email === u.email)) return null
+  return [...list, { name: u.speaker, email: u.email }]
+}
+
+/**
+ * Who gets the CRM note: the invited prospect if they spoke; otherwise the first guest
+ * Recall matched to the invitation (the invitee who forwarded the meeting may not attend);
+ * otherwise the invited prospect.
+ */
+export function crmContact(s: Pick<CallState, 'prospect' | 'prospectEmail' | 'attendees'>): { email: string; name: string } | null {
+  const spoke = s.attendees ?? []
+  if (s.prospectEmail && (spoke.length === 0 || spoke.some((a) => a.email === s.prospectEmail))) return { email: s.prospectEmail, name: s.prospect ?? '' }
+  if (spoke[0]) return { email: spoke[0].email, name: spoke[0].name }
+  return null
 }
 
 const FINAL: CallState['status'][] = ['ended', 'cancelled', 'failed']
@@ -479,7 +510,12 @@ export class Calls {
     // A late "joining" never moves a call back from live or ended.
     const order = ['scheduled', 'joining', 'waiting', 'live', 'ended', 'failed']
     if (order.indexOf(next) < order.indexOf(s.status) && next !== 'failed') return
-    this.update(s.id, { status: next, ...(code === 'fatal' && { error: `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }) })
+    const left = code === 'call_ended' && subCode ? LEFT_BECAUSE[subCode] : undefined
+    this.update(s.id, {
+      status: next,
+      ...(code === 'fatal' && { error: `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }),
+      ...(left && { error: left }),
+    })
     if (next === 'waiting' || next === 'live') void this.sendLink(s.id)
   }
 
@@ -543,11 +579,12 @@ export class Calls {
       const summary = this.opts.summarizer ? await this.opts.summarizer(e.state, transcript) : null
       let crm: Notes['crm'] = 'skipped'
       let error: string | null = null
-      if (this.opts.crm && summary && e.state.prospectEmail) {
+      const contact = crmContact(e.state)
+      if (this.opts.crm && summary && contact) {
         try {
           await writeMeetingNote(this.opts.crm, {
-            email: e.state.prospectEmail,
-            name: e.state.prospect ?? '',
+            email: contact.email,
+            name: contact.name,
             title: `Meeting with ${e.state.rep.name}`,
             html: noteHtml(e.state, summary, transcript, this.opts.publicUrl),
             tag: 'Call: Held',
@@ -575,13 +612,22 @@ export class Calls {
     // Their lines are labelled REP for the model, matched by the rep's name in the meeting.
     const line = { ...u, rep: isRep(u, e.state.rep.name) }
     const live = ['scheduled', 'joining', 'waiting'].includes(e.state.status)
-    this.update(id, { transcript: [...e.state.transcript, line], status: live ? 'live' : e.state.status })
+    const attendees = addAttendee(e.state.attendees ?? [], line, e.state.rep.email, this.opts.recordRule?.internalDomains)
+    this.update(id, { transcript: [...e.state.transcript, line], status: live ? 'live' : e.state.status, ...(attendees && { attendees }) })
     if (!e.state.linkSentAt) void this.sendLink(id)
     if (e.timer) clearTimeout(e.timer)
     e.timer = setTimeout(() => {
       e.timer = null
       void this.extract(id)
     }, this.opts.debounceMs ?? 1200)
+  }
+
+  /** A speech_on / speech_off from Recall: talk time only, no extraction. */
+  speech(id: string, ev: SpeechEvent) {
+    const e = this.calls.get(id)
+    if (!e) return
+    const talk = applySpeech(e.state.talk ?? {}, ev)
+    this.update(id, { talk, talkAt: Math.max(e.state.talkAt ?? 0, ev.at) })
   }
 
   /** Runs one pass over the lines not yet seen; if more arrive meanwhile, runs again after. */

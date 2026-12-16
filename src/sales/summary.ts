@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { LEVERS } from './levers'
 import { salesCallModel } from './model'
 import type { CallState } from './state'
+import { isRep } from './rep'
+import { talkShare } from './talktime'
 
 /** The note written to the prospect's CRM contact after the meeting. */
 export const summarySchema = z.object({
@@ -50,6 +52,11 @@ export function modelSummarizer(): Summarizer {
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /** The CRM note body: the summary, the fields that were found, and the full transcript. */
+function talkLine(s: CallState): string {
+  const t = talkShare(s.talk ?? {}, (name) => isRep({ speaker: name, isHost: false }, s.rep.name), s.talkAt ?? 0)
+  return t ? `<p><strong>Talk time:</strong> ${esc(s.rep.name)} ${t.repPercent}%, guests ${100 - t.repPercent}%</p>` : ''
+}
+
 export function noteHtml(s: CallState, m: MeetingSummary, transcript: string, appUrl: string): string {
   const rows: [string, string | null][] = [
     ['Goal', m.goal],
@@ -60,6 +67,7 @@ export function noteHtml(s: CallState, m: MeetingSummary, transcript: string, ap
     `<p>${esc(m.summary)}</p>`,
     ...rows.filter(([, v]) => v).map(([k, v]) => `<p><strong>${k}:</strong> ${esc(v!)}</p>`),
     m.followUps.length ? `<p><strong>Follow-ups:</strong></p><ul>${m.followUps.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : '',
+    talkLine(s),
     `<p><strong>Rep:</strong> ${esc(s.rep.name)} · <a href="${appUrl}/app/live/${s.id}">Open the call</a></p>`,
     `<details><summary>Transcript</summary><pre style="white-space:pre-wrap">${esc(transcript)}</pre></details>`,
   ]
