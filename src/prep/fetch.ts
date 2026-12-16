@@ -3,7 +3,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { BlockList, isIP } from 'node:net'
 
-/** One page, after redirects. Null when it is missing, not HTML, too slow or not allowed. */
+/** One page, after redirects. Null when it is missing, not HTML or XML, too slow or not allowed. */
 export type Page = { url: string; html: string }
 export type FetchPage = (url: string) => Promise<Page | null>
 
@@ -70,7 +70,7 @@ export function pageFetcher(allow: { address: (ip: string) => boolean; url: (u: 
       if (!allow.url(u) || (isIP(literal) && !allow.address(literal))) return resolve(null)
       const req = (u.protocol === 'https:' ? https : http).get(
         u,
-        { lookup, agent: false, headers: { 'user-agent': 'Mozilla/5.0 (compatible; PageReader/1.0)', accept: 'text/html', 'accept-encoding': 'identity' } },
+        { lookup, agent: false, headers: { 'user-agent': 'Mozilla/5.0 (compatible; PageReader/1.0)', accept: 'text/html, application/xml;q=0.9', 'accept-encoding': 'identity' } },
         (res) => {
           const status = res.statusCode ?? 0
           const finish = (v: { redirect?: string; html?: string } | null) => {
@@ -78,7 +78,7 @@ export function pageFetcher(allow: { address: (ip: string) => boolean; url: (u: 
             res.destroy()
           }
           if (status >= 300 && status < 400 && res.headers.location) return finish({ redirect: res.headers.location })
-          if (status !== 200 || !/text\/html|application\/xhtml/i.test(res.headers['content-type'] ?? '')) return finish(null)
+          if (status !== 200 || !/text\/html|xml/i.test(res.headers['content-type'] ?? '')) return finish(null)
           const chunks: Buffer[] = []
           let size = 0
           const text = () => Buffer.concat(chunks).toString('utf8')

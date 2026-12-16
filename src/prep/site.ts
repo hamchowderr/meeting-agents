@@ -1,21 +1,29 @@
-import type { FetchPage } from './fetch'
+import type { FetchPage, Page } from './fetch'
 
 export type SitePage = { url: string; title: string; text: string }
 /** What code can tell from the pages, without a model. */
 export type Signals = { phone: boolean; form: boolean; booking: string | null; chat: string | null; prices: boolean }
 export type Site = { domain: string; pages: SitePage[]; signals: Signals }
 
-/** Inner pages worth reading before a call, most useful first; one of each. */
-const WANTED = [
-  /contact|quote|estimate|book|schedul|appointment|consult/i,
-  /pric|rates|cost|plans|membership|financ/i,
-  /team|leadership|attorneys|doctors|our-people/i,
+/** Page kinds in reading order. A page of no kind comes after these; area pages and posts come last. */
+const KINDS = [
+  /quote|estimate|landing|offer|special|promo|get-started|thank|google|facebook|meta|\/lp\b|quiz/i,
+  /contact|book|schedul|appointment|consult/i,
+  /pric|rates|cost|plans|membership|maintenance|program|financ|warrant/i,
   /services|what-we-do|treatments|practice-areas|solutions/i,
-  /about|our-story|who-we-are/i,
-  /career|jobs|join-our-team|hiring/i,
+  /team|leadership|attorneys|doctors|our-people|about|our-story|who-we-are|company/i,
+  /review|testimonial|case-stud|projects|portfolio|results/i,
+  /career|jobs|join-our-team|hiring|faq/i,
 ]
-const MAX_INNER = 5
-const MAX_TEXT = 9000
+const POST = /\/(blog|news|insights|articles|resources|tutorials|category|tag|author)\/|\/20\d\d\//i
+const AREA = /\/(locations?|areas?)\/|-(in|near)-|-[a-z]{2}\/?$/i
+const SKIP = /privacy|terms|cookie|do-not-sell|accessibility|\/(cart|checkout|login|wp-admin|feed)\b/i
+const FILE = /\.(pdf|jpe?g|png|webp|gif|svg|zip|docx?|mp4)$/i
+/** Most pages read per website, and how many at once. */
+export const MAX_PAGES = 60
+const AT_ONCE = 5
+const MAX_SITEMAPS = 8
+const MAX_TEXT = 20_000
 
 const BOOKING: [RegExp, string][] = [
   [/calendly\.com/i, 'Calendly'],
@@ -85,33 +93,76 @@ export function emailDomain(email: string | null | undefined): string | null {
   return d && d.includes('.') && !PERSONAL.test(d) ? d : null
 }
 
-function innerLinks(html: string, base: string): string[] {
-  const home = new URL(base)
-  const links: string[] = []
-  for (const m of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)/gi)) {
+const sameSite = (u: URL, domain: string) => /^https?:$/.test(u.protocol) && (bare(u.hostname) === domain || u.hostname.endsWith(`.${domain}`))
+
+function pageLinks(html: string, base: string): string[] {
+  return [...html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)/gi)].flatMap((m) => {
     const href = decode(m[1]!)
-    if (!URL.canParse(href, base)) continue
-    const u = new URL(href, base)
-    u.hash = ''
-    const sameSite = bare(u.hostname) === bare(home.hostname) || u.hostname.endsWith(`.${bare(home.hostname)}`)
-    if (!sameSite || !/^https?:$/.test(u.protocol) || /\.(pdf|jpe?g|png|webp|zip|docx?)$/i.test(u.pathname)) continue
-    if (u.href !== home.href && !links.includes(u.href)) links.push(u.href)
-  }
-  const picked: string[] = []
-  for (const want of WANTED) {
-    // The shortest matching path is the main page of its kind, not a sub-page.
-    const hit = links.filter((l) => want.test(new URL(l).pathname) && !picked.includes(l)).sort((a, b) => a.length - b.length)[0]
-    if (hit) picked.push(hit)
-  }
-  return picked.slice(0, MAX_INNER)
+    return URL.canParse(href, base) ? [new URL(href, base).href] : []
+  })
 }
 
-/** Reads the home page and up to five inner pages. Null when the home page cannot be read. */
-export async function readSite(domain: string, fetchPage: FetchPage, base?: string): Promise<Site | null> {
-  const home = base ? await fetchPage(base) : ((await fetchPage(`https://${domain}/`)) ?? (await fetchPage(`https://www.${domain}/`)) ?? (await fetchPage(`http://${domain}/`)))
+/** Every address in the site's own page lists, which also name pages no menu links to, such as ad pages. */
+async function sitemapLinks(origin: string, domain: string, fetchPage: FetchPage): Promise<string[]> {
+  const queue = [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`, `${origin}/wp-sitemap.xml`]
+  const seen = new Set<string>()
+  const links: string[] = []
+  while (queue.length && seen.size < MAX_SITEMAPS) {
+    const at = queue.shift()!
+    if (seen.has(at)) continue
+    seen.add(at)
+    const xml = (await fetchPage(at))?.html
+    if (!xml) continue
+    const isIndex = /<sitemapindex\b/i.test(xml)
+    const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/gi)].map((m) => decode(m[1]!)).filter((l) => URL.canParse(l) && sameSite(new URL(l), domain))
+    if (isIndex) queue.unshift(...locs)
+    else links.push(...locs)
+    // One working page list is enough; the other names are the same list elsewhere.
+    if (!isIndex && !queue.some((q) => !q.startsWith(origin) || !/\/(sitemap|sitemap_index|wp-sitemap)\.xml$/.test(q))) break
+  }
+  return links
+}
+
+/** One page however it is linked: with or without www, a final slash or tracking. */
+function pageKey(url: string): string {
+  const u = new URL(url)
+  return bare(u.hostname) + u.pathname.replace(/\/$/, '')
+}
+
+/** The pages to read, most useful for a sales call first. */
+export function choosePages(links: string[], home: string): string[] {
+  const domain = bare(new URL(home).hostname)
+  const found = new Map<string, URL>()
+  for (const l of links) {
+    const u = new URL(l)
+    u.hash = ''
+    u.search = ''
+    if (sameSite(u, domain) && !FILE.test(u.pathname) && !SKIP.test(u.pathname) && pageKey(u.href) !== pageKey(home) && !found.has(pageKey(u.href))) found.set(pageKey(u.href), u)
+  }
+  const rank = (u: URL) => {
+    if (POST.test(u.pathname)) return KINDS.length + 2
+    const kind = KINDS.findIndex((k) => k.test(u.pathname))
+    // "/get-quote-google/" ends like an area page, so ad and contact pages are ranked first.
+    if (kind === 0 || kind === 1) return kind
+    if (AREA.test(u.pathname)) return KINDS.length + 1
+    return kind < 0 ? KINDS.length : kind
+  }
+  return [...found.values()]
+    .sort((a, b) => rank(a) - rank(b) || a.pathname.length - b.pathname.length)
+    .slice(0, MAX_PAGES - 1)
+    .map((u) => u.href)
+}
+
+/** Reads the home page and the pages its menus and page lists name. Null when the home page cannot be read. */
+export async function readSite(domain: string, fetchPage: FetchPage): Promise<Site | null> {
+  const home = (await fetchPage(`https://${domain}/`)) ?? (await fetchPage(`https://www.${domain}/`)) ?? (await fetchPage(`http://${domain}/`))
   if (!home) return null
-  const inner = await Promise.all(innerLinks(home.html, home.url).map((l) => fetchPage(l)))
-  const raw = [home, ...inner.filter((p) => p !== null)].filter((p, i, all) => all.findIndex((q) => q.url === p.url) === i)
+  const { origin, hostname } = new URL(home.url)
+  const links = [...pageLinks(home.html, home.url), ...(await sitemapLinks(origin, bare(hostname), fetchPage))]
+  const todo = choosePages(links, home.url)
+  const inner: (Page | null)[] = []
+  for (let i = 0; i < todo.length; i += AT_ONCE) inner.push(...(await Promise.all(todo.slice(i, i + AT_ONCE).map((l) => fetchPage(l)))))
+  const raw = [home, ...inner.filter((p) => p !== null)].filter((p, i, all) => all.findIndex((q) => pageKey(q.url) === pageKey(p.url)) === i)
   const html = raw.map((p) => p.html).join('\n')
   const pages = raw
     .map((p) => ({ url: p.url, title: decode(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(p.html)?.[1] ?? '').replace(/\s+/g, ' ').trim().slice(0, 160), text: pageText(p.html).slice(0, MAX_TEXT) }))

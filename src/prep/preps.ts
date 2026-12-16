@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { type CrmApi, contactFields } from '../crm/fluentcrm'
 import type { PrepStore } from '../store/preps-db'
 import type { FetchPage } from './fetch'
-import { type Analyst, type Research, type Sheet, type Usage, buildSheet, codeOnly, verify } from './sheet'
+import { type Analyst, type Answer, type Research, type Sheet, type Usage, buildSheet, codeOnly, intakeRows, verify } from './sheet'
 import { domainOf, emailDomain, readSite } from './site'
 
 const MINUTE = 60_000
@@ -137,28 +137,32 @@ export class Preps {
       }
     }
     const domain = domainOf(fields.form_website) ?? emailDomain(p.email)
-    const site = domain ? await this.research(p.id, domain) : { research: null, missing: 'No website was given.' }
-    const gaps = [missing, site.missing].filter(Boolean).join(' ') || null
-    await this.finish(p.id, { status: gaps ? 'partial' : 'ready', sheet: buildSheet(fields, site.research), missing: gaps })
+    const answers = intakeRows(fields)
+    const review = await this.research(p.id, domain, answers)
+    const gaps = [missing, review.missing].filter(Boolean).join(' ') || null
+    await this.finish(p.id, { status: gaps ? 'partial' : 'ready', sheet: buildSheet(fields, review.research), missing: gaps })
   }
 
-  private async research(id: string, domain: string): Promise<{ research: Research | null; missing: string | null }> {
-    const known = [...this.preps.values()].find((q) => q.status === 'ready' && q.modelAt && this.now() - q.modelAt < 7 * DAY && q.sheet?.research?.domain === domain)
+  private async research(id: string, domain: string | null, answers: Answer[]): Promise<{ research: Research | null; missing: string | null }> {
+    const same = JSON.stringify(answers)
+    // Reused only for the same answers: the review is about what this prospect asked for.
+    const known = domain && [...this.preps.values()].find((q) => q.status === 'ready' && q.modelAt && this.now() - q.modelAt < 7 * DAY && q.sheet?.research?.domain === domain && JSON.stringify(q.sheet.intake) === same)
     if (known) return { research: known.sheet!.research, missing: null }
-    const site = await readSite(domain, this.opts.fetchPage)
-    if (!site) return { research: null, missing: `${domain} could not be read.` }
+    const site = domain ? await readSite(domain, this.opts.fetchPage) : null
+    const gap = !domain ? 'No website was given.' : site ? null : `${domain} could not be read.`
+    if (!site && !answers.length) return { research: null, missing: gap }
     const asked = [...this.preps.values()].filter((q) => q.modelAt && this.now() - q.modelAt < DAY).length
-    if (asked >= DAILY_LIMIT) return { research: codeOnly(site), missing: `The daily limit of ${DAILY_LIMIT} website reviews was reached.` }
+    if (asked >= DAILY_LIMIT) return { research: codeOnly(site), missing: [gap, `The daily limit of ${DAILY_LIMIT} reviews was reached.`].filter(Boolean).join(' ') }
     // Counted before asking, so a failed request still uses up the limit it may have cost.
     await this.save({ ...this.preps.get(id)!, modelAt: this.now() })
     try {
-      const { analysis, usage } = await this.opts.analyst(site)
+      const { analysis, usage } = await this.opts.analyst(site, answers)
       await this.save({ ...this.preps.get(id)!, usage })
-      console.log('prep sheet website review', { prepId: id, ...usage })
-      return { research: verify(site, analysis), missing: null }
+      console.log('prep sheet review', { prepId: id, ...usage })
+      return { research: verify(site, answers, analysis), missing: gap }
     } catch (e) {
-      console.error('website review failed', { prepId: id, error: message(e) })
-      return { research: codeOnly(site), missing: 'The website review failed.' }
+      console.error('prep sheet review failed', { prepId: id, error: message(e) })
+      return { research: codeOnly(site), missing: [gap, 'The review failed.'].filter(Boolean).join(' ') }
     }
   }
 }

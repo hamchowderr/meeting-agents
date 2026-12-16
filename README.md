@@ -28,11 +28,11 @@ Doltgres in Phase 2.
 Every booking on a seller's intro-call event also queues a prep sheet (`src/prep/`), with or without a meeting link:
 
 1. Six minutes after the booking (one minute when the call is under 15 minutes away) it reads the contact's `form_*` and `enrich_*` fields from FluentCRM.
-2. It reads the prospect's home page and up to five inner pages: contact, pricing, team, services, about, careers. Only public addresses on standard ports are contacted, checked again on every redirect. Forms are never submitted.
-3. The `prep-sheet` agent lists likely sales problems. It has no tools and sees only website text, never the form answers. Code drops any problem whose quote is not on a page, and any sentence with a number that is not.
+2. It reads up to 60 pages of the prospect's website, from its menus and its sitemap. Ad and quote pages come first; area pages and posts come last. Only public addresses on standard ports are contacted, checked again on every redirect. Forms are never submitted.
+3. The `prep-sheet` agent lists likely sales problems. It reads the form answers and the website text, and has no tools. Names, emails and phone numbers from the booking are not sent. Code drops any problem whose quote is not in the answers or on a page, and any sentence with a number that is not.
 4. `src/prep/playbook.ts` supplies the questions, the starting guesses and the offer for the industry.
 
-The model is asked at most 10 times a day, and a review of the same website is reused for seven days. Without a website, the CRM or the model, the sheet is still made and says what is missing. Sheets are saved beside the calls in `DATABASE_URL`.
+The model is asked at most 10 times a day, and a review of the same website and answers is reused for seven days. Without a website, the CRM or the model, the sheet is still made and says what is missing. Sheets are saved beside the calls in `DATABASE_URL`.
 
 ## Layout
 
