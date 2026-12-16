@@ -62,3 +62,16 @@ describe('Recall client', () => {
     expect((seen[0]!.init.headers as Record<string, string>).Authorization).toBe('key_123')
   })
 })
+
+describe('meeting platforms', () => {
+  it('matches Zoom, Meet and every Teams host on the hostname, not a substring', async () => {
+    const { meetingPlatform } = await import('../src/recall/platform')
+    expect(meetingPlatform('https://us02web.zoom.us/j/123')).toBe('zoom')
+    expect(meetingPlatform('https://meet.google.com/abc-defg-hij')).toBe('google_meet')
+    expect(meetingPlatform('https://teams.microsoft.com/l/meetup-join/x')).toBe('microsoft_teams')
+    expect(meetingPlatform('https://teams.live.com/meet/9387?p=abc')).toBe('microsoft_teams')
+    expect(meetingPlatform('https://teams.cloud.microsoft/meet/1')).toBe('microsoft_teams')
+    expect(meetingPlatform('https://zoom.us.evil.example/j/1')).toBeNull()
+    expect(meetingPlatform('not a link')).toBeNull()
+  })
+})
