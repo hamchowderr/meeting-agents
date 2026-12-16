@@ -86,7 +86,20 @@ accept the same links.
 - **Pasted link (unplanned calls).** The start page sends a bot to a link at once.
 - **Live-screen link.** When the bot reaches the waiting room or the meeting, the seller on that call (Tylan or Sam) gets a Slack DM from Perry's bot with the link to their live screen at `https://sales.otakusolutions.io/app/live/<call>`.
 - **Recording notice.** Every bot posts "This meeting is being recorded and transcribed" in the meeting chat when it joins.
-- **Calendar.** Recall Calendar V2 is not used: FluentBooking already syncs the sellers' Google calendars and creates the meeting links, so bookings are the scheduling source. Next step if meetings booked outside FluentBooking need bots: connect Calendar V2 (Google OAuth app, then `start_calendar_integration_setup`) with an opt-in rule per event.
+- **Synced calendars (Recall Calendar V2).** Meetings that never went through a booking (a prospect's own invite, a Teams invite) reach the bot through the seller's connected Google calendar. Recall syncs the events and sends `calendar.sync_events` to `/recall/webhook`; the app reads the changed events and decides (`src/recall/calendar.ts`):
+  - **Rule (`CALENDAR_RECORD_RULE`, default `external`):** a future event with a Zoom, Meet or Teams link, not deleted, cancelled or declined by the seller, with at least one guest outside the sellers' email domains (plus `INTERNAL_DOMAINS`). `tagged` records only events whose title holds `CALENDAR_RECORD_TAG` (`[notetaker]`); `off` syncs without bots.
+  - The bot is scheduled through Recall's Schedule Bot For Calendar Event with the same bot config as a pasted link (streaming transcript, camera page, chat notice) and Recall's deduplicate-all key `<start_time>-<meeting_url>`, so one meeting on two sellers' calendars gets one bot. The call is saved before Recall is asked.
+  - A moved event moves its bot; an event that stops qualifying loses it; a deleted event is unscheduled by Recall.
+  - A booking and a calendar event for the same meeting (same link and start minute) share one call and one bot, whichever arrives first.
+  - `POST /calls/:id/skip` switches the bot off for one meeting; later syncs leave it off.
+  - The calendar's mailbox must be a seller's email, or be mapped to one in `CALENDAR_MAILBOXES` (`calendar@x=seller@x`). Other calendars get no bots.
+  - `calendar.update` re-reads the calendar; a disconnect sends its seller a Slack DM.
+  - Google sends calendar sign-ins to `/calendar/oauth/callback` (our redirect URI), which passes only `state`, `code`, `error` and Recall's setup probe on to Recall's regional callback (`RECALL_CALENDAR_CALLBACK_URL` overrides it).
+
+## Recall API versions
+
+- **Bots:** Recall's bot API is v1 (`/api/v1/bot/`). The workspace uses the v1.11 schema: `recording_config` with `recallai_streaming` for live lines and `recording.done` → `recallai_async` → `transcript.done` after the call. The older v1.10 schema (`transcription_options`, Analyze Bot Media, `analysis_done`) is not used.
+- **Calendars:** Calendar V1 lets Recall decide which meetings get a bot from global recording preferences and one global bot config. Calendar V2 (`/api/v2/calendars/`, `/api/v2/calendar-events/`) leaves that decision and the bot config to the app, and is the one Recall recommends. The two are separate integrations; this app uses V2 only.
 
 ## After the meeting
 

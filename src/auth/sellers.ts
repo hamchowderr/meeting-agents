@@ -22,3 +22,16 @@ export function sellersFromEnv(): Seller[] {
 export function firstName(s: Pick<Seller, 'name'>): string {
   return s.name.split(/\s+/)[0] ?? s.name
 }
+
+/**
+ * The seller who owns a calendar mailbox: their own sign-in email, or a mailbox mapped to
+ * them in CALENDAR_MAILBOXES ("calendar@x.com=tylan@x.com", comma separated).
+ */
+export function sellerForMailbox(mailbox: string, sellers: Seller[] = sellersFromEnv(), raw = process.env.CALENDAR_MAILBOXES): Seller | undefined {
+  const m = mailbox.trim().toLowerCase()
+  const alias = (raw ?? '')
+    .split(',')
+    .map((p) => p.split('=').map((x) => x.trim().toLowerCase()))
+    .find(([from]) => from === m)?.[1]
+  return sellers.find((s) => s.email === (alias ?? m))
+}

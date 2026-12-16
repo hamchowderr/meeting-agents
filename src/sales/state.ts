@@ -24,6 +24,12 @@ export type CallState = {
   joinAt: number
   /** The hub booking this call came from; null for a pasted link. */
   bookingId: string | null
+  /** How the bot was sent: a pasted link, a hub booking, or a synced calendar event (Calendar V2). */
+  source?: 'link' | 'booking' | 'calendar'
+  /** The Recall Calendar V2 event that schedules this bot, when it came from a calendar. */
+  calendarEventId?: string | null
+  /** The seller switched the bot off for this meeting; calendar syncs leave it off. */
+  optedOut?: boolean
   /** Who the notes go to in the CRM. */
   prospectEmail: string | null
   /** After the meeting: Recall's transcript, the summary and the CRM write. */
