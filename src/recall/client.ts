@@ -203,12 +203,32 @@ export class RecallClient {
 /** Sent to the call's hook as they happen: finished lines, and who starts and stops talking. */
 export const REALTIME_EVENTS = ['transcript.data', 'participant_events.speech_on', 'participant_events.speech_off'] as const
 
+/** Other notetakers' names: when only these remain, the bot leaves. Case-insensitive substrings. */
+export const NOTETAKER_NAMES = ['notetaker', 'recorder', 'assistant', 'copilot', 'otter', 'fireflies', 'fathom', 'read.ai', 'tl;dv', 'grain', 'fellow', 'gong', 'chorus', 'avoma', 'meetgeek', 'krisp', 'bot']
+
+/**
+ * When the bot leaves on its own (seconds). A sales call that nobody joins, or that only
+ * other notetakers are left in, stops costing bot time within minutes instead of Recall's
+ * 20-60 minute defaults. Teams ends any waiting room at 30 minutes on its side.
+ */
+export const AUTOMATIC_LEAVE = {
+  waiting_room_timeout: 600,
+  noone_joined_timeout: 600,
+  everyone_left_timeout: { timeout: 30, activate_after: null },
+  silence_detection: { timeout: 600, activate_after: 1200 },
+  bot_detection: {
+    using_participant_names: { matches: NOTETAKER_NAMES, activate_after: 300, timeout: 30 },
+    using_participant_events: { activate_after: 900, timeout: 120 },
+  },
+} as const
+
 export function createBotBody(input: CreateBotInput) {
   return {
     meeting_url: input.meetingUrl,
     bot_name: input.botName,
     join_at: input.joinAt.toISOString(),
     metadata: input.metadata ?? {},
+    automatic_leave: AUTOMATIC_LEAVE,
     ...(input.joinMessage && { chat: { on_bot_join: { send_to: 'everyone', message: input.joinMessage, pin: true } } }),
     recording_config: {
       transcript: {

@@ -86,6 +86,7 @@ accept the same links.
 - **Pasted link (unplanned calls).** The start page sends a bot to a link at once.
 - **Live-screen link.** When the bot reaches the waiting room or the meeting, the rep on that call (Tylan or Sam) gets a Slack DM from Perry's bot with the link to their live screen at `https://sales.otakusolutions.io/app/live/<call>`.
 - **Talk time.** Each bot's real-time endpoint also receives Recall's `participant_events.speech_on` / `speech_off`. The call adds up each speaker's seconds (`src/sales/talktime.ts`); the co-pilot view carries the rep's share (`talkTime`) and the CRM note gets a "Talk time" line. The prospect's screen never shows it.
+- **Leaving on its own.** Every bot carries Recall's `automatic_leave` settings (`AUTOMATIC_LEAVE` in `src/recall/client.ts`): it leaves a waiting room nobody opens, or a meeting nobody joins, after 10 minutes; leaves 30 seconds after the last person goes; leaves after 10 silent minutes (checked from minute 20); and leaves when only other notetakers remain, matched by name from minute 5 or by never speaking from minute 15. The call then shows why the bot left.
 - **Recording notice.** Every bot posts "This meeting is being recorded and transcribed" in the meeting chat when it joins.
 - **Synced calendars (Recall Calendar V2).** Meetings that never went through a booking (a prospect's own invite, a Teams invite) reach the bot through the rep's connected Google calendar. Recall syncs the events and sends `calendar.sync_events` to `/recall/webhook`; the app reads the changed events and decides (`src/recall/calendar.ts`):
   - **Rule (`CALENDAR_RECORD_RULE`, default `external`):** a future event with a Zoom, Meet or Teams link, not deleted, cancelled or declined by the rep, with at least one guest outside the reps' email domains (plus `INTERNAL_DOMAINS`). `tagged` records only events whose title holds `CALENDAR_RECORD_TAG` (`[notetaker]`); `off` syncs without bots.
@@ -94,6 +95,7 @@ accept the same links.
   - A booking and a calendar event for the same meeting (same link and start minute) share one call and one bot, whichever arrives first.
   - `POST /calls/:id/skip` switches the bot off for one meeting; later syncs leave it off.
   - The calendar's mailbox must be a rep's email, or be mapped to one in `CALENDAR_MAILBOXES` (`calendar@x=rep@x`). Other calendars get no bots.
+  - **Who gets the CRM note.** Recall matches meeting participants to the invitation and puts each speaker's `email` on calendar-scheduled bots' transcript lines (Recall enables this per workspace on request). The call keeps the guests who spoke (`attendees`), leaving out the rep and internal domains. The note goes to the invited prospect if they spoke; otherwise to the first matched guest who did.
   - `calendar.update` re-reads the calendar; a disconnect sends its rep a Slack DM.
   - Google sends calendar sign-ins to `/calendar/oauth/callback` (our redirect URI), which passes only `state`, `code`, `error` and Recall's setup probe on to Recall's regional callback (`RECALL_CALENDAR_CALLBACK_URL` overrides it).
 

@@ -34,7 +34,7 @@ describe('transcript events', () => {
         bot: { id: 'bot_1' },
       },
     })
-    expect(r).toEqual({ botId: 'bot_1', utterance: { speakerId: 2, speaker: 'Marcus Reed', isHost: false, text: 'About 60 calls a month.', at: 12.5 } })
+    expect(r).toEqual({ botId: 'bot_1', utterance: { speakerId: 2, speaker: 'Marcus Reed', isHost: false, text: 'About 60 calls a month.', at: 12.5, email: null } })
   })
   it('ignores other events and empty utterances', () => {
     expect(utteranceFrom({ event: 'participant_events.join' })).toBeNull()

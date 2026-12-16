@@ -158,6 +158,7 @@ describe('calendar scheduling through the webhook', () => {
     expect(config).not.toHaveProperty('meeting_url')
     expect(config).not.toHaveProperty('join_at')
     expect(config).toMatchObject({ bot_name: "Tylan's notetaker", recording_config: { transcript: { provider: { recallai_streaming: { mode: 'prioritize_low_latency' } } } }, metadata: { source: 'calendar', calendarEventId: 'ev_1', rep: OWNER } })
+    expect(config).toHaveProperty('automatic_leave.waiting_room_timeout', 600)
     const call = calls.list()[0]!
     expect(call).toMatchObject({ source: 'calendar', status: 'scheduled', botId: 'cal_bot_1', prospect: 'Marcus Reed', prospectEmail: 'marcus@ridge.example', calendarEventId: 'ev_1' })
     expect((config as { recording_config: { realtime_endpoints: { url: string }[] } }).recording_config.realtime_endpoints[0]!.url).toContain(`/recall/transcript/${call.id}?s=`)
