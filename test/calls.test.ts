@@ -140,6 +140,11 @@ describe('a call, end to end through the API', () => {
     await app.request(hook, { method: 'POST', body: JSON.stringify(event('Tylan', 'How many calls do you get?')) })
     await app.request(hook, { method: 'POST', body: JSON.stringify(event('Marcus', 'About 60 a month')) })
     await vi.waitFor(() => expect(calls.get(call.id)!.said.leads?.value).toBe(720))
+    // Speech events on the same hook feed talk time.
+    const talk = (on: boolean, at: number) => ({ event: `participant_events.speech_${on ? 'on' : 'off'}`, data: { data: { participant: { id: 2, name: 'Marcus' }, timestamp: { relative: at } } } })
+    await app.request(hook, { method: 'POST', body: JSON.stringify(talk(true, 10)) })
+    await app.request(hook, { method: 'POST', body: JSON.stringify(talk(false, 25)) })
+    expect(calls.get(call.id)!.talk).toEqual({ '2': { name: 'Marcus', seconds: 15, since: null } })
 
     const state = calls.get(call.id)!
     expect(state.status).toBe('live')

@@ -3,6 +3,7 @@ import { type CrmApi, writeMeetingNote } from '../crm/fluentcrm'
 import { type RecordRule, decide, deduplicationKey, eventFacts, externalGuests, sameMeeting } from '../recall/calendar'
 import { type RecallCalendar, type RecallClient, RecallError, createBotBody, readableTranscript } from '../recall/client'
 import type { Utterance } from '../recall/transcript'
+import { type SpeechEvent, applySpeech } from './talktime'
 import type { SendDm } from '../notify/slack'
 import type { CallStore, StoredCall } from '../store/calls-db'
 import { type Extractor, isRep } from './extract'
@@ -81,6 +82,16 @@ export function upgradeStored(row: StoredCall): StoredCall {
   return { ...row, state: { ...rest, rep, transcript: lines } as unknown as CallState }
 }
 
+/** Why the bot left by itself, in the rep's words. Other sub codes need no note. */
+export const LEFT_BECAUSE: Record<string, string> = {
+  timeout_exceeded_waiting_room: 'Nobody let the notetaker in from the waiting room, so it left after 10 minutes.',
+  call_ended_by_platform_waiting_room_timeout: 'Teams closed the waiting room before anyone let the notetaker in.',
+  timeout_exceeded_noone_joined: 'Nobody joined the meeting, so the notetaker left after 10 minutes.',
+  timeout_exceeded_only_bots_detected_using_participant_names: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_only_bots_detected_using_participant_events: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_silence_detected: 'The meeting was silent for 10 minutes, so the notetaker left.',
+}
+
 /** A guest's first matched line adds them to the call's attendees; returns null when nothing changes. */
 export function addAttendee(list: NonNullable<CallState['attendees']>, u: Utterance, repEmail: string, internalDomains: string[] = []): CallState['attendees'] | null {
   if (u.rep || !u.email || u.email === repEmail.toLowerCase()) return null
@@ -99,16 +110,6 @@ export function crmContact(s: Pick<CallState, 'prospect' | 'prospectEmail' | 'at
   if (s.prospectEmail && (spoke.length === 0 || spoke.some((a) => a.email === s.prospectEmail))) return { email: s.prospectEmail, name: s.prospect ?? '' }
   if (spoke[0]) return { email: spoke[0].email, name: spoke[0].name }
   return null
-}
-
-/** Why the bot left by itself, in the rep's words. Other sub codes need no note. */
-export const LEFT_BECAUSE: Record<string, string> = {
-  timeout_exceeded_waiting_room: 'Nobody let the notetaker in from the waiting room, so it left after 10 minutes.',
-  call_ended_by_platform_waiting_room_timeout: 'Teams closed the waiting room before anyone let the notetaker in.',
-  timeout_exceeded_noone_joined: 'Nobody joined the meeting, so the notetaker left after 10 minutes.',
-  timeout_exceeded_only_bots_detected_using_participant_names: 'Only other notetakers were left, so the notetaker left.',
-  timeout_exceeded_only_bots_detected_using_participant_events: 'Only other notetakers were left, so the notetaker left.',
-  timeout_exceeded_silence_detected: 'The meeting was silent for 10 minutes, so the notetaker left.',
 }
 
 const FINAL: CallState['status'][] = ['ended', 'cancelled', 'failed']
@@ -609,6 +610,14 @@ export class Calls {
       e.timer = null
       void this.extract(id)
     }, this.opts.debounceMs ?? 1200)
+  }
+
+  /** A speech_on / speech_off from Recall: talk time only, no extraction. */
+  speech(id: string, ev: SpeechEvent) {
+    const e = this.calls.get(id)
+    if (!e) return
+    const talk = applySpeech(e.state.talk ?? {}, ev)
+    this.update(id, { talk, talkAt: Math.max(e.state.talkAt ?? 0, ev.at) })
   }
 
   /** Runs one pass over the lines not yet seen; if more arrive meanwhile, runs again after. */

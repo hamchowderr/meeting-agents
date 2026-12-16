@@ -1,5 +1,7 @@
 import { type Lever, LEVERS, type Signals, type Values, leverBoard, rankOffers } from './levers'
 import type { Utterance } from '../recall/transcript'
+import { isRep } from './rep'
+import { talkShare } from './talktime'
 
 export const STEPS = ['Objective', 'Why it matters', 'Find the leak', 'Solution', 'Offer'] as const
 
@@ -40,6 +42,10 @@ export type CallState = {
   linkSentAt?: number | null
   startedAt: number
   transcript: Utterance[]
+  /** Seconds each participant spoke, from Recall's speech events (rep-only data). */
+  talk?: import('./talktime').Talk
+  /** Recording-relative time of the newest speech event; closes open turns in the view. */
+  talkAt?: number
   said: Partial<Record<Lever, Said>>
   goal: { amount: number | null; why: string | null } | null
   leak: { lever: Lever; evidence: string } | null
@@ -125,6 +131,7 @@ export function copilotView(s: CallState) {
     ...s,
     transcript: s.transcript.slice(-30),
     offers: rankOffers(said, s.leak?.lever ?? null, s.signals),
+    talkTime: talkShare(s.talk ?? {}, (name) => isRep({ speaker: name, isHost: false }, s.rep.name), s.talkAt ?? 0),
     board: leverBoard(said, s.leak?.lever ?? null, s.signals),
   }
 }

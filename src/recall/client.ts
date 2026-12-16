@@ -200,6 +200,9 @@ export class RecallClient {
   }
 }
 
+/** Sent to the call's hook as they happen: finished lines, and who starts and stops talking. */
+export const REALTIME_EVENTS = ['transcript.data', 'participant_events.speech_on', 'participant_events.speech_off'] as const
+
 /** Other notetakers' names: when only these remain, the bot leaves. Case-insensitive substrings. */
 export const NOTETAKER_NAMES = ['notetaker', 'recorder', 'assistant', 'copilot', 'otter', 'fireflies', 'fathom', 'read.ai', 'tl;dv', 'grain', 'fellow', 'gong', 'chorus', 'avoma', 'meetgeek', 'krisp', 'bot']
 
@@ -232,7 +235,7 @@ export function createBotBody(input: CreateBotInput) {
         // prioritize_accuracy delays transcripts by minutes; low latency is 1-3 s.
         provider: { recallai_streaming: { mode: 'prioritize_low_latency', language_code: 'en' } },
       },
-      realtime_endpoints: [{ type: 'webhook', url: input.transcriptWebhookUrl, events: ['transcript.data'] }],
+      realtime_endpoints: [{ type: 'webhook', url: input.transcriptWebhookUrl, events: [...REALTIME_EVENTS] }],
     },
     ...(input.cameraPageUrl && {
       output_media: { camera: { kind: 'webpage', config: { url: input.cameraPageUrl } } },
