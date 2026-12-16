@@ -1,5 +1,7 @@
 import { type Lever, LEVERS, type Signals, type Values, leverBoard, rankOffers } from './levers'
 import type { Utterance } from '../recall/transcript'
+import { isRep } from './rep'
+import { talkShare } from './talktime'
 
 export const STEPS = ['Objective', 'Why it matters', 'Find the leak', 'Solution', 'Offer'] as const
 
@@ -12,8 +14,8 @@ export type CallState = {
   meetingUrl: string
   prospect: string | null
   /** Who runs this call. Only they (and admins) see it; later, their commission. */
-  seller: { name: string; email: string }
-  /** The name the bot joins the meeting with, chosen by the seller. */
+  rep: { name: string; email: string }
+  /** The name the bot joins the meeting with, chosen by the rep. */
   botName: string
   /**
    * scheduled: the bot waits for join time; joining / waiting (waiting room) / live: in the
@@ -24,14 +26,26 @@ export type CallState = {
   joinAt: number
   /** The hub booking this call came from; null for a pasted link. */
   bookingId: string | null
+  /** How the bot was sent: a pasted link, a hub booking, or a synced calendar event (Calendar V2). */
+  source?: 'link' | 'booking' | 'calendar'
+  /** The Recall Calendar V2 event that schedules this bot, when it came from a calendar. */
+  calendarEventId?: string | null
+  /** The rep switched the bot off for this meeting; calendar syncs leave it off. */
+  optedOut?: boolean
   /** Who the notes go to in the CRM. */
   prospectEmail: string | null
+  /** Guests who spoke and whom Recall matched to a calendar invitee, in order of first words. */
+  attendees?: { name: string; email: string }[]
   /** After the meeting: Recall's transcript, the summary and the CRM write. */
   notes: Notes | null
-  /** When the live-screen link went to the seller in Slack; null until the bot is in. */
+  /** When the live-screen link went to the rep in Slack; null until the bot is in. */
   linkSentAt?: number | null
   startedAt: number
   transcript: Utterance[]
+  /** Seconds each participant spoke, from Recall's speech events (rep-only data). */
+  talk?: import('./talktime').Talk
+  /** Recording-relative time of the newest speech event; closes open turns in the view. */
+  talkAt?: number
   said: Partial<Record<Lever, Said>>
   goal: { amount: number | null; why: string | null } | null
   leak: { lever: Lever; evidence: string } | null
@@ -117,17 +131,18 @@ export function copilotView(s: CallState) {
     ...s,
     transcript: s.transcript.slice(-30),
     offers: rankOffers(said, s.leak?.lever ?? null, s.signals),
+    talkTime: talkShare(s.talk ?? {}, (name) => isRep({ speaker: name, isHost: false }, s.rep.name), s.talkAt ?? 0),
     board: leverBoard(said, s.leak?.lever ?? null, s.signals),
   }
 }
 
 /**
  * The prospect's view on the bot's camera: only what they said, never estimates,
- * offers or coaching. Empty unless the seller turned the math on.
+ * offers or coaching. Empty unless the rep turned the math on.
  */
 export function prospectView(s: CallState) {
   return {
-    seller: s.seller.name.split(/\s+/)[0] ?? s.seller.name,
+    rep: s.rep.name.split(/\s+/)[0] ?? s.rep.name,
     botName: s.botName,
     prospect: s.prospect,
     showMath: s.showMath,

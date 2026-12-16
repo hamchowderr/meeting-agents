@@ -10,7 +10,7 @@ function clock(startedAt: number, now: number) {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }
 
-/** The seller's private screen: where the call is, what to ask, what each fix is worth. */
+/** The rep's private screen: where the call is, what to ask, what each fix is worth. */
 export function Copilot({ id }: { id: string }) {
   const { data: v, connected } = useLive<CopilotView>(`/calls/${id}/events`)
   const [now, setNow] = useState(Date.now())
@@ -27,7 +27,7 @@ export function Copilot({ id }: { id: string }) {
       </p>
     )
 
-  const sellerShare = talkShare(v)
+  const repShare = talkShare(v)
   const allSaid = v.board.every((b) => b.said)
   const lastTwo = v.transcript.slice(-3)
   const missing = v.board.filter((b) => !b.said)
@@ -49,11 +49,11 @@ export function Copilot({ id }: { id: string }) {
             </li>
           ))}
         </ol>
-        {sellerShare !== null && (
+        {repShare !== null && (
           <span className="flex w-40 flex-col gap-1 text-xs font-bold opacity-85">
-            Them {100 - sellerShare}% · You {sellerShare}%
+            Them {100 - repShare}% · You {repShare}%
             <span className="flex h-1.5 overflow-hidden rounded-full bg-gold">
-              <i className="bg-[#8b93d6]" style={{ width: `${100 - sellerShare}%` }} />
+              <i className="bg-[#8b93d6]" style={{ width: `${100 - repShare}%` }} />
             </span>
           </span>
         )}
@@ -199,16 +199,16 @@ function Banner({ tone, label, big, children }: { tone: 'good' | 'rust' | 'plain
   )
 }
 
-/** Share of words the seller spoke. Null until anyone talks. */
+/** Share of words the rep spoke. Null until anyone talks. */
 function talkShare(v: CopilotView): number | null {
-  let seller = 0
+  let rep = 0
   let total = 0
   for (const u of v.transcript) {
     const n = u.text.split(/\s+/).length
     total += n
-    if (u.seller) seller += n
+    if (u.rep) rep += n
   }
-  return total ? Math.round((seller / total) * 100) : null
+  return total ? Math.round((rep / total) * 100) : null
 }
 
 /** After the meeting: Recall's transcript, the summary and whether it reached the CRM. */

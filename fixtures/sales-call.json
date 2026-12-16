@@ -2,7 +2,7 @@
   "fixtures": [
     {
       "match": {
-        "userMessage": "Newest lines:\nSELLER (Tylan): Thanks for jumping on.",
+        "userMessage": "Newest lines:\nREP (Tylan): Thanks for jumping on.",
         "systemMessage": "You listen to a live sales call",
         "responseFormat": "json_schema"
       },
@@ -12,7 +12,7 @@
     },
     {
       "match": {
-        "userMessage": "Newest lines:\nSELLER (Tylan): What would hitting a million mean for you?",
+        "userMessage": "Newest lines:\nREP (Tylan): What would hitting a million mean for you?",
         "systemMessage": "You listen to a live sales call",
         "responseFormat": "json_schema"
       },
@@ -22,7 +22,7 @@
     },
     {
       "match": {
-        "userMessage": "Newest lines:\nSELLER (Tylan): Roughly how many calls",
+        "userMessage": "Newest lines:\nREP (Tylan): Roughly how many calls",
         "systemMessage": "You listen to a live sales call",
         "responseFormat": "json_schema"
       },
@@ -32,7 +32,7 @@
     },
     {
       "match": {
-        "userMessage": "Newest lines:\nSELLER (Tylan): And out of ten, how many hire you?",
+        "userMessage": "Newest lines:\nREP (Tylan): And out of ten, how many hire you?",
         "systemMessage": "You listen to a live sales call",
         "responseFormat": "json_schema"
       },
@@ -42,7 +42,7 @@
     },
     {
       "match": {
-        "userMessage": "Newest lines:\nSELLER (Tylan): Of every hundred dollars",
+        "userMessage": "Newest lines:\nREP (Tylan): Of every hundred dollars",
         "systemMessage": "You listen to a live sales call",
         "responseFormat": "json_schema"
       },

@@ -24,7 +24,7 @@ describe.runIf(process.env.USE_AIMOCK === 'true')('sales-call agent through AIMo
   it('builds up the call state pass by pass, then answers the money question', async () => {
     const recall = { createBot: async () => ({ id: 'bot' }), leaveCall: async () => ({}) } as unknown as RecallClient
     const calls = new Calls({ recall, extractor: modelExtractor(), publicUrl: 'x', botName: 'b', debounceMs: 60_000 })
-    const call = await calls.start({ meetingUrl: 'https://meet.google.com/abc-defg-hij', prospect: 'Ridge Flooring', seller: { name: 'Tylan Miller', email: 'tylan@otakusolutions.io' } })
+    const call = await calls.start({ meetingUrl: 'https://meet.google.com/abc-defg-hij', prospect: 'Ridge Flooring', rep: { name: 'Tylan Miller', email: 'tylan@otakusolutions.io' } })
     const say = (who: string, text: string, at: number) =>
       calls.addUtterance(call.id, { speakerId: who === 'Tylan' ? 1 : 2, speaker: who, isHost: who === 'Tylan', text, at })
 

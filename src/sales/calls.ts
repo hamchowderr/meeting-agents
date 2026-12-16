@@ -1,10 +1,12 @@
 import crypto from 'node:crypto'
 import { type CrmApi, writeMeetingNote } from '../crm/fluentcrm'
-import { type RecallClient, RecallError, readableTranscript } from '../recall/client'
+import { type RecordRule, decide, deduplicationKey, eventFacts, externalGuests, sameMeeting } from '../recall/calendar'
+import { type RecallCalendar, type RecallClient, RecallError, createBotBody, readableTranscript } from '../recall/client'
 import type { Utterance } from '../recall/transcript'
-import type { SendDm } from '../notify/slack'
+import type { Notify } from '../notify/notices'
+import { type SpeechEvent, applySpeech } from './talktime'
 import type { CallStore, StoredCall } from '../store/calls-db'
-import { type Extractor, isSeller } from './extract'
+import { type Extractor, isRep } from './extract'
 import { type CallState, type Notes, applyExtraction } from './state'
 import { type Summarizer, noteHtml } from './summary'
 
@@ -24,7 +26,7 @@ export type CallsOptions = {
   recall: RecallClient | null
   extractor: Extractor
   publicUrl: string
-  /** Bot name when the seller picks none; defaults to "<first name>'s notetaker". */
+  /** Bot name when the rep picks none; defaults to "<first name>'s notetaker". */
   botName?: string
   /** Wait this long after the last line before asking the model, so one pass covers a burst. */
   debounceMs?: number
@@ -33,16 +35,24 @@ export type CallsOptions = {
   /** Writes the meeting note to the prospect's CRM contact. Without it, notes stay in the app. */
   crm?: CrmApi | null
   summarizer?: Summarizer
-  /** DMs the call's seller the live-screen link when the bot gets into the meeting. */
-  dm?: SendDm | null
+  /** DMs the call's rep the live-screen link when the bot gets into the meeting. */
+  /** The rep's notices: kept in the app, copied to Slack where the rep has it. */
+  notify?: Notify | null
+  /** The rep who owns a synced calendar's mailbox; calendars of anyone else get no bots. */
+  repForMailbox?: (email: string) => { name: string; email: string } | undefined
+  /** Which synced calendar events get a bot. Without it, calendars sync but get no bots. */
+  recordRule?: RecordRule
 }
+
+/** What one calendar sync did, for logs and tests. */
+export type SyncResult = { scheduled: number; removed: number; linked: number; skipped: Record<string, number> }
 
 export type StartInput = {
   meetingUrl: string
   prospect?: string | null
   prospectEmail?: string | null
   botName?: string | null
-  seller: { name: string; email: string }
+  rep: { name: string; email: string }
   /** When the bot joins; omitted means now. */
   joinAt?: Date
   /** A hub booking id: the same booking never gets a second bot. */
@@ -61,11 +71,53 @@ const BOT_STATUS: Record<string, CallState['status']> = {
   fatal: 'failed',
 }
 
+/**
+ * Calls saved before the rename to "rep" keep the old keys (`seller` on the call and on each
+ * transcript line); they are read under the new names.
+ */
+export function upgradeStored(row: StoredCall): StoredCall {
+  const state = row.state as unknown as Record<string, unknown>
+  if (state.rep || !('seller' in state)) return row
+  const { seller: rep, transcript, ...rest } = state
+  const lines = (transcript as Record<string, unknown>[]).map(({ seller: flag, ...u }) => (flag === undefined ? u : { ...u, rep: flag }))
+  return { ...row, state: { ...rest, rep, transcript: lines } as unknown as CallState }
+}
+
+/** Why the bot left by itself, in the rep's words. Other sub codes need no note. */
+export const LEFT_BECAUSE: Record<string, string> = {
+  timeout_exceeded_waiting_room: 'Nobody let the notetaker in from the waiting room, so it left after 10 minutes.',
+  call_ended_by_platform_waiting_room_timeout: 'Teams closed the waiting room before anyone let the notetaker in.',
+  timeout_exceeded_noone_joined: 'Nobody joined the meeting, so the notetaker left after 10 minutes.',
+  timeout_exceeded_only_bots_detected_using_participant_names: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_only_bots_detected_using_participant_events: 'Only other notetakers were left, so the notetaker left.',
+  timeout_exceeded_silence_detected: 'The meeting was silent for 10 minutes, so the notetaker left.',
+}
+
+/** A guest's first matched line adds them to the call's attendees; returns null when nothing changes. */
+export function addAttendee(list: NonNullable<CallState['attendees']>, u: Utterance, repEmail: string, internalDomains: string[] = []): CallState['attendees'] | null {
+  if (u.rep || !u.email || u.email === repEmail.toLowerCase()) return null
+  if (internalDomains.some((d) => u.email!.endsWith(`@${d.toLowerCase()}`))) return null
+  if (list.some((a) => a.email === u.email)) return null
+  return [...list, { name: u.speaker, email: u.email }]
+}
+
+/**
+ * Who gets the CRM note: the invited prospect if they spoke; otherwise the first guest
+ * Recall matched to the invitation (the invitee who forwarded the meeting may not attend);
+ * otherwise the invited prospect.
+ */
+export function crmContact(s: Pick<CallState, 'prospect' | 'prospectEmail' | 'attendees'>): { email: string; name: string } | null {
+  const spoke = s.attendees ?? []
+  if (s.prospectEmail && (spoke.length === 0 || spoke.some((a) => a.email === s.prospectEmail))) return { email: s.prospectEmail, name: s.prospect ?? '' }
+  if (spoke[0]) return { email: spoke[0].email, name: spoke[0].name }
+  return null
+}
+
 const FINAL: CallState['status'][] = ['ended', 'cancelled', 'failed']
 
 /** Join message posted in the meeting chat: people know the call is recorded. */
-export const JOIN_MESSAGE = (seller: string) =>
-  `Hi, I'm ${seller.split(/\s+/)[0]}'s notetaker from Otaku Solutions. This meeting is being recorded and transcribed for ${seller.split(/\s+/)[0]}'s notes.`
+export const JOIN_MESSAGE = (rep: string) =>
+  `Hi, I'm ${rep.split(/\s+/)[0]}'s notetaker from Otaku Solutions. This meeting is being recorded and transcribed for ${rep.split(/\s+/)[0]}'s notes.`
 
 /**
  * Calls: one per meeting the bot attends. Each change is saved to the store, so a
@@ -75,40 +127,81 @@ export const JOIN_MESSAGE = (seller: string) =>
 export class Calls {
   private calls = new Map<string, Entry>()
   private persisting = new Map<string, Promise<void>>()
+  private syncing = new Map<string, Promise<SyncResult>>()
+  private calendars = new Map<string, RecallCalendar>()
   constructor(private readonly opts: CallsOptions) {}
 
   /** Loads saved calls. Call once at startup. */
   async load(): Promise<number> {
     if (!this.opts.store) return 0
-    const rows = await this.opts.store.all()
+    const rows = (await this.opts.store.all()).map(upgradeStored)
     for (const row of rows) this.calls.set(row.state.id, { ...row, listeners: new Set(), extractedTo: row.state.transcript.length, running: null, timer: null, finishing: null })
     return rows.length
   }
 
   async start(input: StartInput): Promise<CallState> {
     if (!this.opts.recall) throw new Error('RECALL_API_KEY is not set')
+    const joinAt = input.joinAt ?? new Date()
     const existing = input.bookingId ? this.byBooking(input.bookingId) : undefined
     if (existing && existing.state.status !== 'cancelled' && existing.state.status !== 'failed') {
-      const sameMeeting = existing.state.meetingUrl === input.meetingUrl && existing.state.joinAt === (input.joinAt ?? new Date()).getTime()
+      const sameMeeting = existing.state.meetingUrl === input.meetingUrl && existing.state.joinAt === joinAt.getTime()
       // A repeat of the same booking keeps its bot; a moved booking replaces the scheduled bot.
       if (sameMeeting || existing.state.status !== 'scheduled') return existing.state
       await this.cancel(existing.state.id)
     }
-    const id = crypto.randomUUID()
-    const joinAt = input.joinAt ?? new Date()
-    const botName = input.botName?.trim() || this.opts.botName || defaultBotName(input.seller.name)
-    const entry: Entry = {
+    // The rep's synced calendar may already have scheduled this meeting: the booking joins that call.
+    if (input.bookingId) {
+      const twin = this.sameMeetingAs(input.meetingUrl, joinAt.getTime())
+      if (twin) {
+        this.update(twin.state.id, {
+          bookingId: input.bookingId,
+          prospect: twin.state.prospect ?? (input.prospect?.trim() || null),
+          prospectEmail: input.prospectEmail?.trim().toLowerCase() || twin.state.prospectEmail,
+        })
+        return twin.state
+      }
+    }
+    const entry = this.newEntry({ ...input, joinAt, source: input.bookingId ? 'booking' : 'link' })
+    const id = entry.state.id
+    // The intent is saved before Recall is asked, so a crash mid-request leaves a record.
+    this.calls.set(id, entry)
+    await this.persist(id)
+    try {
+      const bot = await this.opts.recall.createBot({
+        meetingUrl: input.meetingUrl,
+        botName: entry.state.botName,
+        joinAt,
+        joinMessage: JOIN_MESSAGE(input.rep.name),
+        transcriptWebhookUrl: this.transcriptHook(entry),
+        cameraPageUrl: this.screenUrl(id),
+        metadata: this.botMetadata(entry.state),
+      })
+      this.update(id, { botId: bot.id })
+    } catch (e) {
+      this.update(id, { status: 'failed', error: e instanceof Error ? e.message : String(e) })
+      throw e
+    }
+    return entry.state
+  }
+
+  /** A fresh call record: state, per-call secrets, nothing sent to Recall yet. */
+  private newEntry(input: StartInput & { joinAt: Date; source: NonNullable<CallState['source']>; calendarEventId?: string | null }): Entry {
+    const joinAt = input.joinAt
+    return {
       state: {
-        id,
+        id: crypto.randomUUID(),
         botId: null,
         meetingUrl: input.meetingUrl,
         prospect: input.prospect?.trim() || null,
         prospectEmail: input.prospectEmail?.trim().toLowerCase() || null,
-        seller: { name: input.seller.name, email: input.seller.email },
-        botName,
+        rep: { name: input.rep.name, email: input.rep.email },
+        botName: input.botName?.trim() || this.opts.botName || defaultBotName(input.rep.name),
         status: joinAt.getTime() > Date.now() + 60_000 ? 'scheduled' : 'joining',
         joinAt: joinAt.getTime(),
         bookingId: input.bookingId ?? null,
+        source: input.source,
+        calendarEventId: input.calendarEventId ?? null,
+        optedOut: false,
         notes: null,
         startedAt: Date.now(),
         transcript: [],
@@ -133,25 +226,173 @@ export class Calls {
       timer: null,
       finishing: null,
     }
-    // The intent is saved before Recall is asked, so a crash mid-request leaves a record.
-    this.calls.set(id, entry)
-    await this.persist(id)
-    try {
-      const bot = await this.opts.recall.createBot({
-        meetingUrl: input.meetingUrl,
-        botName,
-        joinAt,
-        joinMessage: JOIN_MESSAGE(input.seller.name),
-        transcriptWebhookUrl: `${this.opts.publicUrl}/recall/transcript/${id}?s=${entry.hookSecret}`,
-        cameraPageUrl: this.screenUrl(id),
-        metadata: { callId: id, agent: 'sales-call', seller: input.seller.email, ...(input.bookingId && { bookingId: input.bookingId }) },
-      })
-      this.update(id, { botId: bot.id })
-    } catch (e) {
-      this.update(id, { status: 'failed', error: e instanceof Error ? e.message : String(e) })
-      throw e
+  }
+
+  private transcriptHook(e: Entry): string {
+    return `${this.opts.publicUrl}/recall/transcript/${e.state.id}?s=${e.hookSecret}`
+  }
+
+  private botMetadata(s: CallState): Record<string, string> {
+    return {
+      callId: s.id,
+      agent: 'sales-call',
+      rep: s.rep.email,
+      source: s.source ?? 'link',
+      ...(s.bookingId && { bookingId: s.bookingId }),
+      ...(s.calendarEventId && { calendarEventId: s.calendarEventId }),
     }
-    return entry.state
+  }
+
+  /** A live (not ended, cancelled or failed) call for the same meeting link and start time. */
+  private sameMeetingAs(url: string, at: number): Entry | undefined {
+    return [...this.calls.values()].find((e) => !FINAL.includes(e.state.status) && sameMeeting({ url: e.state.meetingUrl, at: e.state.joinAt }, { url, at }))
+  }
+
+  private byCalendarEvent(eventId: string): Entry | undefined {
+    return [...this.calls.values()].filter((e) => e.state.calendarEventId === eventId).sort((a, b) => b.state.startedAt - a.state.startedAt)[0]
+  }
+
+  /**
+   * calendar.sync_events: re-reads the calendar's changed events and schedules, moves or
+   * removes bots by the opt-in rule. One sync per calendar at a time; a sync that arrives
+   * meanwhile runs after it. Events go in start order, as Recall asks for rate limits.
+   */
+  syncCalendar(calendarId: string, updatedSince?: string): Promise<SyncResult> {
+    const prev = this.syncing.get(calendarId) ?? Promise.resolve()
+    const next = prev.catch(() => {}).then(() => this.runSync(calendarId, updatedSince))
+    this.syncing.set(calendarId, next)
+    return next.finally(() => {
+      if (this.syncing.get(calendarId) === next) this.syncing.delete(calendarId)
+    })
+  }
+
+  private async runSync(calendarId: string, updatedSince?: string): Promise<SyncResult> {
+    const recall = this.opts.recall
+    const result: SyncResult = { scheduled: 0, removed: 0, linked: 0, skipped: {} }
+    if (!recall) return result
+    const calendar = await recall.getCalendar(calendarId)
+    this.calendars.set(calendarId, calendar)
+    const owner = calendar.platform_email?.toLowerCase() ?? null
+    const rep = owner ? this.opts.repForMailbox?.(owner) : undefined
+    if (!rep) {
+      console.warn('calendar sync skipped: mailbox is not a rep', { calendarId })
+      result.skipped.not_a_rep = 1
+      return result
+    }
+    const rule = this.opts.recordRule ?? { kind: 'off', tag: '', internalDomains: [] }
+    const events = [...(await recall.listCalendarEvents(calendarId, updatedSince))].sort((a, b) => a.start_time.localeCompare(b.start_time))
+    for (const ev of events) {
+      const d = decide(ev, owner, rule)
+      const mine = this.byCalendarEvent(ev.id)
+      if (!d.record) {
+        result.skipped[d.reason] = (result.skipped[d.reason] ?? 0) + 1
+        // Unschedule a bot this event had; deleted events are unscheduled by Recall itself.
+        if (mine && mine.state.status === 'scheduled' && !mine.state.bookingId) {
+          if (!ev.is_deleted) await recall.deleteCalendarEventBot(ev.id)
+          this.update(mine.state.id, { status: 'cancelled' })
+          result.removed++
+        }
+        continue
+      }
+      if (mine?.state.optedOut) {
+        result.skipped.opted_out = (result.skipped.opted_out ?? 0) + 1
+        continue
+      }
+      const at = Date.parse(ev.start_time)
+      // Same meeting already scheduled another way (a hub booking, or another rep's calendar).
+      const twin = this.sameMeetingAs(ev.meeting_url!, at)
+      if (twin && twin !== mine) {
+        if (!twin.state.calendarEventId) this.update(twin.state.id, { calendarEventId: ev.id })
+        result.linked++
+        continue
+      }
+      if (mine && !FINAL.includes(mine.state.status) && mine.state.status !== 'scheduled') continue
+      if (mine && mine.state.status === 'scheduled' && mine.state.joinAt === at && mine.state.meetingUrl === ev.meeting_url) continue
+      const guest = externalGuests(eventFacts(ev, owner), rule.internalDomains)[0]
+      let entry = mine && mine.state.status === 'scheduled' ? mine : undefined
+      if (entry) {
+        this.update(entry.state.id, { joinAt: at, meetingUrl: ev.meeting_url! })
+      } else {
+        entry = this.newEntry({
+          meetingUrl: ev.meeting_url!,
+          joinAt: new Date(at),
+          rep,
+          prospect: guest?.name ?? null,
+          prospectEmail: guest?.email ?? null,
+          source: 'calendar',
+          calendarEventId: ev.id,
+        })
+        this.calls.set(entry.state.id, entry)
+        await this.persist(entry.state.id)
+      }
+      try {
+        const key = deduplicationKey(ev)
+        const updated = await recall.scheduleCalendarEventBot(ev.id, key, this.calendarBotConfig(entry))
+        const bot = [...updated.bots].reverse().find((b) => b.deduplication_key === key) ?? updated.bots.at(-1)
+        this.update(entry.state.id, { botId: bot?.bot_id ?? entry.state.botId, status: 'scheduled', error: null })
+        result.scheduled++
+      } catch (err) {
+        this.update(entry.state.id, { status: 'failed', error: err instanceof Error ? err.message : String(err) })
+        console.error('calendar bot not scheduled', { callId: entry.state.id, event: ev.id, error: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    return result
+  }
+
+  /** The whole bot config for a calendar event: Recall fills meeting_url and join_at from the event. */
+  private calendarBotConfig(e: Entry): Record<string, unknown> {
+    const { meeting_url: _url, join_at: _at, ...config } = createBotBody({
+      meetingUrl: e.state.meetingUrl,
+      botName: e.state.botName,
+      joinAt: new Date(e.state.joinAt),
+      joinMessage: JOIN_MESSAGE(e.state.rep.name),
+      transcriptWebhookUrl: this.transcriptHook(e),
+      cameraPageUrl: this.screenUrl(e.state.id),
+      metadata: this.botMetadata(e.state),
+    })
+    return config
+  }
+
+  /** calendar.update: re-reads the calendar; a disconnect is told to its rep. */
+  async calendarUpdated(calendarId: string): Promise<RecallCalendar | null> {
+    if (!this.opts.recall) return null
+    const before = this.calendars.get(calendarId)
+    const cal = await this.opts.recall.getCalendar(calendarId)
+    this.calendars.set(calendarId, cal)
+    if (cal.status === 'disconnected' && before?.status !== 'disconnected' && cal.platform_email && this.opts.notify) {
+      const mailbox = cal.platform_email.toLowerCase()
+      const rep = this.opts.repForMailbox?.(mailbox)?.email ?? mailbox
+      await this.opts
+        .notify(rep, {
+          kind: 'calendar_disconnected',
+          text: `Your calendar (${cal.platform_email}) disconnected from the sales co-pilot, so booked meetings won't get the notetaker. Reconnect it from the co-pilot.`,
+        })
+        .catch(() => {})
+    }
+    return cal
+  }
+
+  /** The rep's connected calendars, as last read from Recall. */
+  calendarsOf(email: string): RecallCalendar[] {
+    return [...this.calendars.values()].filter((c) => c.platform_email?.toLowerCase() === email.toLowerCase())
+  }
+
+  /**
+   * The rep switches the bot off for one upcoming meeting. A calendar event's bot is
+   * unlinked in Recall and later syncs leave it off; a booked or pasted meeting's bot is deleted.
+   */
+  async optOut(id: string): Promise<CallState | undefined> {
+    const e = this.calls.get(id)
+    if (!e || FINAL.includes(e.state.status)) return e?.state
+    if (e.state.calendarEventId && e.state.source === 'calendar' && this.opts.recall) {
+      if (e.state.status === 'scheduled') {
+        await this.opts.recall.deleteCalendarEventBot(e.state.calendarEventId)
+        this.update(id, { status: 'cancelled', optedOut: true })
+        return e.state
+      }
+    }
+    await this.cancel(id)
+    return this.update(id, { optedOut: true })
   }
 
   screenUrl(id: string): string {
@@ -172,11 +413,11 @@ export class Calls {
     return [...this.calls.values()].filter((e) => e.state.bookingId === bookingId).sort((a, b) => b.state.startedAt - a.state.startedAt)[0]
   }
 
-  /** Calls this seller may see: their own, or everyone's for an admin. */
+  /** Calls this rep may see: their own, or everyone's for an admin. */
   list(viewer?: { email: string; admin: boolean }): CallState[] {
     return [...this.calls.values()]
       .map((e) => e.state)
-      .filter((s) => !viewer || viewer.admin || s.seller.email === viewer.email)
+      .filter((s) => !viewer || viewer.admin || s.rep.email === viewer.email)
       .sort((a, b) => b.joinAt - a.joinAt)
   }
 
@@ -269,20 +510,25 @@ export class Calls {
     // A late "joining" never moves a call back from live or ended.
     const order = ['scheduled', 'joining', 'waiting', 'live', 'ended', 'failed']
     if (order.indexOf(next) < order.indexOf(s.status) && next !== 'failed') return
-    this.update(s.id, { status: next, ...(code === 'fatal' && { error: `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }) })
+    const left = code === 'call_ended' && subCode ? LEFT_BECAUSE[subCode] : undefined
+    this.update(s.id, {
+      status: next,
+      ...(code === 'fatal' && { error: `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }),
+      ...(left && { error: left }),
+    })
     if (next === 'waiting' || next === 'live') void this.sendLink(s.id)
   }
 
-  /** The seller's live-screen link, once per call, as soon as the bot is in the meeting or its waiting room. */
+  /** The rep's live-screen link, once per call, as soon as the bot is in the meeting or its waiting room. */
   async sendLink(id: string): Promise<void> {
     const e = this.calls.get(id)
-    if (!e || !this.opts.dm || e.state.linkSentAt) return
+    if (!e || !this.opts.notify || e.state.linkSentAt) return
     this.update(id, { linkSentAt: Date.now() })
     const s = e.state
     const who = s.prospect ? ` with ${s.prospect}` : ''
     const waiting = s.status === 'waiting' ? ' It is in the waiting room: admit it.' : ''
     try {
-      await this.opts.dm(s.seller.email, `Your notetaker is in the meeting${who}.${waiting} Live screen: ${this.opts.publicUrl}/app/live/${id}`)
+      await this.opts.notify(s.rep.email, { kind: 'bot_in', text: `Your notetaker is in the meeting${who}.${waiting} Live screen:`, callId: id, link: `${this.opts.publicUrl}/app/live/${id}` })
     } catch (err) {
       console.error('live-screen link not sent', { callId: id, error: err instanceof Error ? err.message : String(err) })
     }
@@ -333,12 +579,13 @@ export class Calls {
       const summary = this.opts.summarizer ? await this.opts.summarizer(e.state, transcript) : null
       let crm: Notes['crm'] = 'skipped'
       let error: string | null = null
-      if (this.opts.crm && summary && e.state.prospectEmail) {
+      const contact = crmContact(e.state)
+      if (this.opts.crm && summary && contact) {
         try {
           await writeMeetingNote(this.opts.crm, {
-            email: e.state.prospectEmail,
-            name: e.state.prospect ?? '',
-            title: `Meeting with ${e.state.seller.name}`,
+            email: contact.email,
+            name: contact.name,
+            title: `Meeting with ${e.state.rep.name}`,
             html: noteHtml(e.state, summary, transcript, this.opts.publicUrl),
             tag: 'Call: Held',
           })
@@ -349,6 +596,10 @@ export class Calls {
         }
       }
       this.update(id, { notes: { status: 'done', summary, transcript, crm, error } })
+      const who = e.state.prospect ? ` with ${e.state.prospect}` : ''
+      await this.opts
+        .notify?.(e.state.rep.email, { kind: 'notes_ready', text: `Notes from your meeting${who} are ready${crm === 'written' ? ' and saved in the CRM' : ''}.`, callId: id, link: `${this.opts.publicUrl}/app/live/${id}` })
+        .catch(() => {})
     } catch (err) {
       this.update(id, { notes: { ...emptyNotes(), status: 'failed', error: err instanceof Error ? err.message : String(err) } })
     }
@@ -358,16 +609,25 @@ export class Calls {
   addUtterance(id: string, u: Utterance) {
     const e = this.calls.get(id)
     if (!e) return
-    // Their lines are labelled SELLER for the model, matched by the seller's name in the meeting.
-    const line = { ...u, seller: isSeller(u, e.state.seller.name) }
+    // Their lines are labelled REP for the model, matched by the rep's name in the meeting.
+    const line = { ...u, rep: isRep(u, e.state.rep.name) }
     const live = ['scheduled', 'joining', 'waiting'].includes(e.state.status)
-    this.update(id, { transcript: [...e.state.transcript, line], status: live ? 'live' : e.state.status })
+    const attendees = addAttendee(e.state.attendees ?? [], line, e.state.rep.email, this.opts.recordRule?.internalDomains)
+    this.update(id, { transcript: [...e.state.transcript, line], status: live ? 'live' : e.state.status, ...(attendees && { attendees }) })
     if (!e.state.linkSentAt) void this.sendLink(id)
     if (e.timer) clearTimeout(e.timer)
     e.timer = setTimeout(() => {
       e.timer = null
       void this.extract(id)
     }, this.opts.debounceMs ?? 1200)
+  }
+
+  /** A speech_on / speech_off from Recall: talk time only, no extraction. */
+  speech(id: string, ev: SpeechEvent) {
+    const e = this.calls.get(id)
+    if (!e) return
+    const talk = applySpeech(e.state.talk ?? {}, ev)
+    this.update(id, { talk, talkAt: Math.max(e.state.talkAt ?? 0, ev.at) })
   }
 
   /** Runs one pass over the lines not yet seen; if more arrive meanwhile, runs again after. */
@@ -415,8 +675,8 @@ export function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && crypto.timingSafeEqual(new Uint8Array(x), new Uint8Array(y))
 }
 
-/** The bot's name when the seller leaves it blank: "Tylan's notetaker". */
-export function defaultBotName(sellerName: string): string {
-  const first = sellerName.trim().split(/\s+/)[0] || 'Sales'
+/** The bot's name when the rep leaves it blank: "Tylan's notetaker". */
+export function defaultBotName(repName: string): string {
+  const first = repName.trim().split(/\s+/)[0] || 'Sales'
   return `${first}'s notetaker`
 }

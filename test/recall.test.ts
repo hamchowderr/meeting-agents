@@ -34,7 +34,7 @@ describe('transcript events', () => {
         bot: { id: 'bot_1' },
       },
     })
-    expect(r).toEqual({ botId: 'bot_1', utterance: { speakerId: 2, speaker: 'Marcus Reed', isHost: false, text: 'About 60 calls a month.', at: 12.5 } })
+    expect(r).toEqual({ botId: 'bot_1', utterance: { speakerId: 2, speaker: 'Marcus Reed', isHost: false, text: 'About 60 calls a month.', at: 12.5, email: null } })
   })
   it('ignores other events and empty utterances', () => {
     expect(utteranceFrom({ event: 'participant_events.join' })).toBeNull()
@@ -46,7 +46,7 @@ describe('Recall client', () => {
   it('asks for low-latency streaming transcription and a 4-core webpage camera', () => {
     const body = createBotBody({ meetingUrl: 'https://meet.google.com/abc-defg-hij', botName: "Tylan's notetaker", transcriptWebhookUrl: 'https://x/hook', cameraPageUrl: 'https://x/screen', joinAt: new Date('2026-12-01T15:00:00Z') })
     expect(body.recording_config.transcript.provider.recallai_streaming).toEqual({ mode: 'prioritize_low_latency', language_code: 'en' })
-    expect(body.recording_config.realtime_endpoints).toEqual([{ type: 'webhook', url: 'https://x/hook', events: ['transcript.data'] }])
+    expect(body.recording_config.realtime_endpoints).toEqual([{ type: 'webhook', url: 'https://x/hook', events: ['transcript.data', 'participant_events.speech_on', 'participant_events.speech_off'] }])
     expect(body.output_media?.camera.config.url).toBe('https://x/screen')
     expect(body.variant?.google_meet).toBe('web_4_core')
   })
@@ -60,5 +60,18 @@ describe('Recall client', () => {
     await expect(client.leaveCall('bot_1')).rejects.toMatchObject({ status: 400 })
     expect(seen[0]!.url).toBe('https://us-west-2.recall.ai/api/v1/bot/bot_1/leave_call/')
     expect((seen[0]!.init.headers as Record<string, string>).Authorization).toBe('key_123')
+  })
+})
+
+describe('meeting platforms', () => {
+  it('matches Zoom, Meet and every Teams host on the hostname, not a substring', async () => {
+    const { meetingPlatform } = await import('../src/recall/platform')
+    expect(meetingPlatform('https://us02web.zoom.us/j/123')).toBe('zoom')
+    expect(meetingPlatform('https://meet.google.com/abc-defg-hij')).toBe('google_meet')
+    expect(meetingPlatform('https://teams.microsoft.com/l/meetup-join/x')).toBe('microsoft_teams')
+    expect(meetingPlatform('https://teams.live.com/meet/9387?p=abc')).toBe('microsoft_teams')
+    expect(meetingPlatform('https://teams.cloud.microsoft/meet/1')).toBe('microsoft_teams')
+    expect(meetingPlatform('https://zoom.us.evil.example/j/1')).toBeNull()
+    expect(meetingPlatform('not a link')).toBeNull()
   })
 })
