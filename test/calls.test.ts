@@ -90,11 +90,22 @@ describe('a call, end to end through the API', () => {
     const res = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: teams }) })
     expect(res.status).toBe(201)
     expect(recall.createBot.mock.calls[0]![0]).toMatchObject({ meetingUrl: teams })
+    expect(((await res.json()) as { source: string }).source).toBe('link')
     const personal = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://teams.live.com/meet/9387?p=abc' }) })
     expect(personal.status).toBe(201)
     const bad = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://zoom.us.evil.example/j/1' }) })
     expect(bad.status).toBe(400)
     expect(recall.createBot).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets a seller switch the bot off for an upcoming meeting', async () => {
+    const res = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://meet.google.com/abc-defg-hij' }) })
+    const { id } = (await res.json()) as { id: string }
+    ;(recall as unknown as { deleteBot: ReturnType<typeof vi.fn> }).deleteBot = vi.fn(async () => ({}))
+    const sam = await signIn('seller@example.com')
+    expect((await app.request(`/calls/${id}/skip`, { method: 'POST', headers: sam })).status).toBe(404)
+    const skip = await app.request(`/calls/${id}/skip`, { method: 'POST', headers: owner })
+    expect(await skip.json()).toEqual({ status: 'cancelled', optedOut: true })
   })
 
   it("keeps each seller's calls to them; an admin sees all", async () => {

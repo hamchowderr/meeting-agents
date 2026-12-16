@@ -1,5 +1,7 @@
 import { Mastra } from '@mastra/core'
 import { crmFromEnv } from '../crm/fluentcrm'
+import { sellerForMailbox, sellersFromEnv } from '../auth/sellers'
+import { ruleFromEnv } from '../recall/calendar'
 import { recallFromEnv } from '../recall/client'
 import { Calls } from '../sales/calls'
 import { modelExtractor, salesCallAgent } from '../sales/extract'
@@ -15,8 +17,9 @@ import { salesRoutes } from './routes'
  * - /calls/*          seller API: each seller sees their own calls, admins see all
  * - /bookings         the hub's bookings snippet: schedule or cancel the bot for a booking
  * - /screen/:id/*     the prospect view, for the bot's camera page (per-call token)
- * - /recall/webhook   Recall's dashboard webhook: bot status, recording and transcript events
+ * - /recall/webhook   Recall's dashboard webhook: bot status, recording, transcript and calendar events
  * - /recall/transcript/:id  Recall's real-time transcript webhook (per-call secret)
+ * - /calendar/oauth/callback  Google/Microsoft calendar sign-in, passed on to Recall Calendar V2
  */
 const publicUrl = (process.env.PUBLIC_URL || `http://localhost:${process.env.PORT ?? 4111}`).replace(/\/$/, '')
 
@@ -29,6 +32,8 @@ export const calls = new Calls({
   dm: slackFromEnv(),
   publicUrl,
   botName: process.env.BOT_NAME || undefined,
+  sellerForMailbox: (email) => sellerForMailbox(email),
+  recordRule: ruleFromEnv(sellersFromEnv().map((s) => s.email)),
 })
 
 // Bring back saved calls (scheduled bots, transcripts, notes) before serving.

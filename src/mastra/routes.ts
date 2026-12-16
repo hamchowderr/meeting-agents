@@ -85,6 +85,9 @@ function recallHeaders(c: Context): Record<string, string | undefined> {
 type RecallEvent = {
   event?: string
   data?: {
+    /** Calendar V2 events: calendar.update and calendar.sync_events. */
+    calendar_id?: string
+    last_updated_ts?: string
     data?: { code?: string; sub_code?: string | null }
     bot?: { id?: string }
     recording?: { id?: string }
@@ -95,6 +98,17 @@ type RecallEvent = {
 /** Handles one verified Recall event after the 2xx went back. */
 export async function handleRecallEvent(calls: Calls, ev: RecallEvent): Promise<void> {
   const type = ev.event ?? ''
+  const calendarId = ev.data?.calendar_id
+  if (type === 'calendar.sync_events' && calendarId) {
+    const r = await calls.syncCalendar(calendarId, ev.data?.last_updated_ts)
+    console.log('calendar synced', { calendarId, scheduled: r.scheduled, removed: r.removed, linked: r.linked, skipped: r.skipped })
+    return
+  }
+  if (type === 'calendar.update' && calendarId) {
+    const cal = await calls.calendarUpdated(calendarId)
+    console.log('calendar updated', { calendarId, status: cal?.status ?? null })
+    return
+  }
   const botId = ev.data?.bot?.id
   if (!botId) return
   if (type.startsWith('bot.')) calls.botStatus(botId, ev.data?.data?.code ?? type.slice(4), ev.data?.data?.sub_code ?? null)
@@ -243,6 +257,59 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       },
     }),
 
+    // Switch the bot off for one upcoming meeting (calendar, booked or pasted).
+    registerApiRoute('/calls/:id/skip', {
+      method: 'POST',
+      ...open,
+      handler: async (c) => {
+        const seller = sellerFrom(c)
+        if (!seller) return denied(c)
+        const own = ownCall(c, calls, seller)
+        if (!own) return notFound(c)
+        try {
+          const s = await calls.optOut(own.id)
+          return c.json({ status: s?.status ?? own.status, optedOut: !!s?.optedOut })
+        } catch (e) {
+          return c.json({ error: 'recall_failed', message: e instanceof Error ? e.message : String(e) }, 502)
+        }
+      },
+    }),
+
+    // The seller's connected calendars (Recall Calendar V2), as last synced.
+    registerApiRoute('/calendars', {
+      method: 'GET',
+      ...open,
+      handler: async (c) => {
+        const seller = sellerFrom(c)
+        if (!seller) return denied(c)
+        return c.json(calls.calendarsOf(seller.email).map((k) => ({ id: k.id, platform: k.platform, email: k.platform_email, status: k.status })))
+      },
+    }),
+
+    // Google/Microsoft send the calendar OAuth answer here (our own redirect URI); Recall's
+    // Calendar V2 setup handles it. Only state, code, error and the setup probe are passed on;
+    // nothing from the query is logged.
+    registerApiRoute('/calendar/oauth/callback', {
+      method: 'GET',
+      ...open,
+      handler: async (c) => {
+        const q = new URL(c.req.url).searchParams
+        const state = q.get('state')
+        const code = q.get('code')
+        const error = q.get('error')
+        const probe = q.get('recall_calendar_setup_probe')
+        if (!state || [code, error, probe === '1' ? probe : null].filter(Boolean).length !== 1) return c.text('Invalid calendar callback', 400)
+        const target = new URL(calendarCallbackTarget())
+        target.searchParams.set('state', state)
+        if (code) target.searchParams.set('code', code)
+        if (error) target.searchParams.set('error', error)
+        if (probe) target.searchParams.set('recall_calendar_setup_probe', '1')
+        c.header('cache-control', 'no-store')
+        c.header('referrer-policy', 'no-referrer')
+        return c.redirect(target.toString(), 302)
+      },
+    }),
+
     // The bot's camera page reads only the prospect view, with the call's screen token.
     registerApiRoute('/screen/:id/events', {
       method: 'GET',
@@ -379,6 +446,11 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
     }),
     registerApiRoute('/', { method: 'GET', ...open, handler: async (c) => c.redirect('/app/') }),
   ]
+}
+
+/** Recall's regional Calendar V2 setup callback, in the same region as the API key. */
+export function calendarCallbackTarget(env: NodeJS.ProcessEnv = process.env): string {
+  return env.RECALL_CALENDAR_CALLBACK_URL || `https://${env.RECALL_REGION || 'us-west-2'}.recall.ai/api/internal/calendar-integration/setup/oauth-callback/`
 }
 
 const TYPES: Record<string, string> = {
