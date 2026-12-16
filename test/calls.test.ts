@@ -85,6 +85,18 @@ describe('a call, end to end through the API', () => {
     expect(long.status).toBe(400)
   })
 
+  it('sends the bot to a Microsoft Teams link and refuses links that are not meetings', async () => {
+    const teams = 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%7d'
+    const res = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: teams }) })
+    expect(res.status).toBe(201)
+    expect(recall.createBot.mock.calls[0]![0]).toMatchObject({ meetingUrl: teams })
+    const personal = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://teams.live.com/meet/9387?p=abc' }) })
+    expect(personal.status).toBe(201)
+    const bad = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://zoom.us.evil.example/j/1' }) })
+    expect(bad.status).toBe(400)
+    expect(recall.createBot).toHaveBeenCalledTimes(2)
+  })
+
   it("keeps each seller's calls to them; an admin sees all", async () => {
     const sam = await signIn('seller@example.com')
     const res = await app.request('/calls', { method: 'POST', headers: sam, body: JSON.stringify({ meetingUrl: 'https://meet.google.com/abc-defg-hij', prospect: 'Sam prospect' }) })

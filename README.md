@@ -1,6 +1,6 @@
 # Meeting agents
 
-Recall.ai bots that join Zoom and Google Meet calls, run by Mastra agents. The first
+Recall.ai bots that join Zoom, Google Meet and Microsoft Teams calls, run by Mastra agents. The first
 agent is the **sales call co-pilot**: it listens for the five profit-formula numbers
 (leads, conversion, transactions, average sale, margin), finds the weakest lever,
 suggests the next question, ranks every offer by fit and value, and can put the
@@ -9,8 +9,8 @@ prospect's own numbers on the bot's camera.
 ## How a call works
 
 1. Open `https://<domain>/app/`, sign in with the code emailed to you (sellers are listed in
-   `SELLERS`; Tylan and Sam each see only their own calls, an admin sees all), paste a Zoom or
-   Meet link, press **Send the bot**.
+   `SELLERS`; Tylan and Sam each see only their own calls, an admin sees all), paste a Zoom, Meet or
+   Teams link, press **Send the bot**.
 2. Recall sends the bot into the meeting under the name the seller picks (default "<first name>'s notetaker") with low-latency streaming transcription
    (1-3 s, English). Each finished line is posted to `/recall/transcript/:id`.
 3. After each burst of lines, the `sales-call` agent (Claude Haiku 5.5, structured output; AIMock in tests)
@@ -68,10 +68,21 @@ derived from `RECALL_API_KEY` unless `SESSION_SECRET` is set. `RECALL_WEBHOOK_SE
 - **Zoom:** works with no setup. Turn the waiting room off for booked calls, or admit the bot.
 - **Google Meet:** works as a guest the host admits. For bots that join on their own,
   Recall's signed-in bots need a dedicated Google Workspace account.
+- **Microsoft Teams:** work links (`teams.microsoft.com`, `teams.cloud.microsoft`) and personal
+  links (`teams.live.com`) work with no setup. The bot joins as a guest, shown with "(Guest)",
+  and waits in the lobby until someone admits it. Meetings that require signed-in users need
+  Recall's signed-in Teams bot: a separate Microsoft 365 Business Basic tenant for the bot
+  account, its credentials saved in Recall's dashboard (Meeting Bot Setup, Microsoft Teams),
+  and "Login Mandatory" left off so the bot keeps its own name.
+  Not supported by Recall on Teams: webinars, registration-required meetings, Live Events,
+  Town Halls, breakout rooms and direct calls.
+
+Links are matched on the hostname (`src/recall/platform.ts`), so the API and the start page
+accept the same links.
 
 ## How bots reach meetings
 
-- **Booked meetings (production path).** The hub's bookings snippet posts every booking on a seller's intro-call event to `POST /bookings` (header `X-Hook-Secret` = `BOOKINGS_SECRET`). The app creates a Recall bot with `join_at` set to the meeting start and stores booking id → bot id, so a repeated post never creates a second bot. A rescheduled booking replaces the scheduled bot; a cancelled one deletes it (or removes it from the call inside the last 10 minutes). A booking without a Zoom or Meet link gets no bot.
+- **Booked meetings (production path).** The hub's bookings snippet posts every booking on a seller's intro-call event to `POST /bookings` (header `X-Hook-Secret` = `BOOKINGS_SECRET`). The app creates a Recall bot with `join_at` set to the meeting start and stores booking id → bot id, so a repeated post never creates a second bot. A rescheduled booking replaces the scheduled bot; a cancelled one deletes it (or removes it from the call inside the last 10 minutes). A booking without a Zoom, Meet or Teams link gets no bot.
 - **Pasted link (unplanned calls).** The start page sends a bot to a link at once.
 - **Live-screen link.** When the bot reaches the waiting room or the meeting, the seller on that call (Tylan or Sam) gets a Slack DM from Perry's bot with the link to their live screen at `https://sales.otakusolutions.io/app/live/<call>`.
 - **Recording notice.** Every bot posts "This meeting is being recorded and transcribed" in the meeting chat when it joins.

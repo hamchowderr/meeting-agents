@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { mailerFromEnv, type SendCode } from '../auth/mail'
 import { type Seller, firstName, sellersFromEnv } from '../auth/sellers'
 import { Codes, clearCookie, sellerFrom, sessionCookie } from '../auth/session'
+import { isMeetingLink } from '../recall/platform'
 import { isFromRecall } from '../recall/verify'
 import { utteranceFrom } from '../recall/transcript'
 import { type Calls, safeEqual } from '../sales/calls'
@@ -53,10 +54,7 @@ function sse(c: Context, calls: Calls, id: string, view: (s: CallState) => unkno
   })
 }
 
-const meetingLink = z
-  .string()
-  .url()
-  .refine((u) => /zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com/.test(u), 'Zoom, Google Meet or Teams link')
+const meetingLink = z.string().trim().url().refine(isMeetingLink, 'A Zoom, Google Meet or Microsoft Teams link')
 
 const startInput = z.object({
   meetingUrl: meetingLink,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { meetingPlatform } from '../../src/recall/platform'
 import { type CallStatus, type Me, api, statusLabel } from './api'
 
 type CallRow = { id: string; prospect: string | null; seller: string; status: CallStatus; startedAt: number; joinAt: number; booked: boolean; notes: string | null; crm: string | null; meetingUrl: string }
@@ -96,7 +97,7 @@ function SendBot({ me }: { me: Me }) {
         <div>
           <p className="text-xs font-extrabold uppercase tracking-widest text-rust">Sales co-pilot</p>
           <h1 className="font-display text-4xl leading-tight">Send the co-pilot to a call</h1>
-          <p className="mt-2 text-soft">Booked meetings get the bot automatically. For any other call, paste its Zoom or Google Meet link; the bot joins under the name you choose and your live screen opens here.</p>
+          <p className="mt-2 text-soft">Booked meetings get the bot automatically. For any other call, paste its Zoom, Google Meet or Microsoft Teams link; the bot joins under the name you choose and your live screen opens here.</p>
         </div>
         <button
           onClick={() => api('/auth/logout', { method: 'POST' }).then(() => location.reload())}
@@ -108,6 +109,7 @@ function SendBot({ me }: { me: Me }) {
       <form onSubmit={send} className="flex flex-col gap-3 rounded-2xl border border-line bg-paper p-5">
         <label className="text-sm font-bold" htmlFor="url">Meeting link</label>
         <input id="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://meet.google.com/abc-defg-hij" className={field} />
+        {url.trim() && <p className="-mt-1 text-sm text-soft">{PLATFORM_HINT[meetingPlatform(url.trim()) ?? 'none']}</p>}
         <label className="text-sm font-bold" htmlFor="botName">Bot name</label>
         <input id="botName" maxLength={100} value={botName} onChange={(e) => setBotName(e.target.value)} className={field} />
         <p className="-mt-1 text-sm text-soft">What everyone in the meeting sees. Kept for your next call.</p>
@@ -136,6 +138,14 @@ function SendBot({ me }: { me: Me }) {
       )}
     </main>
   )
+}
+
+/** What happens on each platform, shown under the link. */
+const PLATFORM_HINT: Record<string, string> = {
+  zoom: 'Zoom: the bot joins at once, or waits in the waiting room for the host.',
+  google_meet: 'Google Meet: the bot joins as a guest; the host admits it.',
+  microsoft_teams: 'Microsoft Teams: the bot joins as a guest and waits in the lobby until someone admits it.',
+  none: 'Paste a Zoom, Google Meet or Microsoft Teams meeting link.',
 }
 
 /** The seller's last bot name, kept in this browser only. */

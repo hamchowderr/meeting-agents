@@ -1,31 +1,28 @@
-import crypto from 'node:crypto'
+import { Webhook } from 'standardwebhooks'
 
 /**
- * Verifies a request signed by Recall with the workspace verification secret
- * (`whsec_...`, from the Recall dashboard's API keys page). Recall's own helper,
- * from https://docs.recall.ai/docs/authenticating-requests-from-recallai
- * Returns false instead of throwing.
+ * Verifies a request signed by Recall. Recall signs with Svix's scheme, which is the
+ * Standard Webhooks spec: `webhook-*` headers for the workspace verification secret,
+ * `svix-*` headers for a dashboard endpoint secret (both `whsec_...`).
+ * https://docs.recall.ai/docs/authenticating-requests-from-recallai
+ * The `standardwebhooks` library does the HMAC, the constant-time compare, multi-signature
+ * rotation and the five-minute replay window. Returns false instead of throwing.
  */
 export function isFromRecall(secret: string, headers: Record<string, string | undefined>, payload: string | null): boolean {
   if (!secret?.startsWith('whsec_')) return false
   const id = headers['webhook-id'] ?? headers['svix-id']
   const ts = headers['webhook-timestamp'] ?? headers['svix-timestamp']
-  const sigs = headers['webhook-signature'] ?? headers['svix-signature']
-  if (!id || !ts || !sigs) return false
-  // Reject replays older than five minutes.
-  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false
-  const key = Buffer.from(secret.slice('whsec_'.length), 'base64')
-  const expected = crypto.createHmac('sha256', key).update(`${id}.${ts}.${payload ?? ''}`).digest()
-  for (const versioned of sigs.split(' ')) {
-    const [version, sig] = versioned.split(',')
-    if (version !== 'v1' || !sig) continue
-    const got = Buffer.from(sig, 'base64')
-    if (got.length === expected.length && crypto.timingSafeEqual(new Uint8Array(got), new Uint8Array(expected))) return true
+  const sig = headers['webhook-signature'] ?? headers['svix-signature']
+  if (!id || !ts || !sig) return false
+  try {
+    new Webhook(secret).verify(payload ?? '', { 'webhook-id': id, 'webhook-timestamp': ts, 'webhook-signature': sig }, { jsonParse: false })
+    return true
+  } catch {
+    return false
   }
-  return false
 }
 
+/** Signs a payload the way Recall does, for tests. */
 export function signForTest(secret: string, id: string, ts: string, payload: string): string {
-  const key = Buffer.from(secret.slice('whsec_'.length), 'base64')
-  return 'v1,' + crypto.createHmac('sha256', key).update(`${id}.${ts}.${payload}`).digest('base64')
+  return new Webhook(secret).sign(id, new Date(Number(ts) * 1000), payload)
 }
