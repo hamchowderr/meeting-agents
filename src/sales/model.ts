@@ -1,4 +1,3 @@
-import { createOpenAI } from '@ai-sdk/openai'
 import type { MastraModelConfig } from '@mastra/core/llm'
 
 /**
@@ -13,7 +12,8 @@ import type { MastraModelConfig } from '@mastra/core/llm'
 export function salesCallModel(): MastraModelConfig {
   if (process.env.USE_AIMOCK === 'true') {
     const base = (process.env.AIMOCK_URL ?? 'http://127.0.0.1:4010').replace(/\/$/, '')
-    return createOpenAI({ baseURL: `${base}/v1`, apiKey: 'mock' }).chat(process.env.AIMOCK_MODEL ?? 'gpt-4o-mini')
+    // Mastra's model router takes any OpenAI-compatible URL, so the mock needs no provider package.
+    return { id: `openai/${process.env.AIMOCK_MODEL ?? 'gpt-4o-mini'}` as const, url: `${base}/v1`, apiKey: 'mock', api: 'chat' }
   }
   return (process.env.SALES_CALL_MODEL || 'anthropic/claude-haiku-5-5') as MastraModelConfig
 }
