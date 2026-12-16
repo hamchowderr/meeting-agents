@@ -1,8 +1,8 @@
 /**
  * Slack DMs from Perry's bot (SLACK_BOT_TOKEN, scope chat:write). SLACK_USERS maps each
- * seller's sign-in email to their Slack member id, because a seller's Slack email can
+ * rep's sign-in email to their Slack member id, because a rep's Slack email can
  * differ from their sign-in email:
- *   SLACK_USERS="tylan@otakusolutions.io=U091EPDMPB4, seller@example.com=U0SELLER01"
+ *   SLACK_USERS="tylan@otakusolutions.io=U091EPDMPB4, rep@example.com=U0REP01"
  */
 export type SendDm = (email: string, text: string) => Promise<void>
 

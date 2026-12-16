@@ -32,7 +32,7 @@ describe('a call, end to end through the API', () => {
   const extractor = vi.fn(async (_s: unknown, _from: number): Promise<Extraction> => none)
 
   beforeEach(() => {
-    process.env.SELLERS = 'Tylan Miller <tylan@otakusolutions.io> admin, Sam Seller <seller@example.com>'
+    process.env.REPS = 'Tylan Miller <tylan@otakusolutions.io> admin, Sam Rep <rep@example.com>'
     process.env.RECALL_API_KEY = 'test-recall-key'
     delete process.env.RECALL_WEBHOOK_SECRET
     recall = fakeRecall()
@@ -57,23 +57,23 @@ describe('a call, end to end through the API', () => {
     owner = await signIn('tylan@otakusolutions.io')
   })
 
-  it('signs in only listed sellers, with the emailed code, once', async () => {
+  it('signs in only listed reps, with the emailed code, once', async () => {
     expect((await app.request('/calls', { method: 'POST', body: '{}' })).status).toBe(401)
     sent.length = 0
     await app.request('/auth/code', { method: 'POST', body: JSON.stringify({ email: 'stranger@example.com' }) })
     expect(sent).toEqual([])
-    await app.request('/auth/code', { method: 'POST', body: JSON.stringify({ email: 'SELLER@example.com' }) })
+    await app.request('/auth/code', { method: 'POST', body: JSON.stringify({ email: 'REP@example.com' }) })
     const code = sent[0]!.code
-    const wrong = await app.request('/auth/verify', { method: 'POST', body: JSON.stringify({ email: 'seller@example.com', code: code === '000000' ? '111111' : '000000' }) })
+    const wrong = await app.request('/auth/verify', { method: 'POST', body: JSON.stringify({ email: 'rep@example.com', code: code === '000000' ? '111111' : '000000' }) })
     expect(wrong.status).toBe(401)
-    const ok = await app.request('/auth/verify', { method: 'POST', body: JSON.stringify({ email: 'seller@example.com', code }) })
-    expect(await ok.json()).toEqual({ name: 'Sam Seller', email: 'seller@example.com', admin: false })
-    const again = await app.request('/auth/verify', { method: 'POST', body: JSON.stringify({ email: 'seller@example.com', code }) })
+    const ok = await app.request('/auth/verify', { method: 'POST', body: JSON.stringify({ email: 'rep@example.com', code }) })
+    expect(await ok.json()).toEqual({ name: 'Sam Rep', email: 'rep@example.com', admin: false })
+    const again = await app.request('/auth/verify', { method: 'POST', body: JSON.stringify({ email: 'rep@example.com', code }) })
     expect(again.status).toBe(401)
   })
 
-  it('joins under the name the seller picks, or "<first name>\'s notetaker"', async () => {
-    const sam = await signIn('seller@example.com')
+  it('joins under the name the rep picks, or "<first name>\'s notetaker"', async () => {
+    const sam = await signIn('rep@example.com')
     await app.request('/calls', { method: 'POST', headers: sam, body: JSON.stringify({ meetingUrl: 'https://meet.google.com/abc-defg-hij' }) })
     expect(recall.createBot.mock.calls[0]![0]).toMatchObject({ botName: "Sam's notetaker" })
     const res = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://us02web.zoom.us/j/9', botName: '  Ridge Notes ' }) })
@@ -98,27 +98,27 @@ describe('a call, end to end through the API', () => {
     expect(recall.createBot).toHaveBeenCalledTimes(2)
   })
 
-  it('lets a seller switch the bot off for an upcoming meeting', async () => {
+  it('lets a rep switch the bot off for an upcoming meeting', async () => {
     const res = await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://meet.google.com/abc-defg-hij' }) })
     const { id } = (await res.json()) as { id: string }
     ;(recall as unknown as { deleteBot: ReturnType<typeof vi.fn> }).deleteBot = vi.fn(async () => ({}))
-    const sam = await signIn('seller@example.com')
+    const sam = await signIn('rep@example.com')
     expect((await app.request(`/calls/${id}/skip`, { method: 'POST', headers: sam })).status).toBe(404)
     const skip = await app.request(`/calls/${id}/skip`, { method: 'POST', headers: owner })
     expect(await skip.json()).toEqual({ status: 'cancelled', optedOut: true })
   })
 
-  it("keeps each seller's calls to them; an admin sees all", async () => {
-    const sam = await signIn('seller@example.com')
+  it("keeps each rep's calls to them; an admin sees all", async () => {
+    const sam = await signIn('rep@example.com')
     const res = await app.request('/calls', { method: 'POST', headers: sam, body: JSON.stringify({ meetingUrl: 'https://meet.google.com/abc-defg-hij', prospect: 'Sam prospect' }) })
-    const ricCall = (await res.json()) as { id: string; seller: { name: string } }
-    expect(ricCall.seller.name).toBe('Sam Seller')
+    const ricCall = (await res.json()) as { id: string; rep: { name: string } }
+    expect(ricCall.rep.name).toBe('Sam Rep')
     await app.request('/calls', { method: 'POST', headers: owner, body: JSON.stringify({ meetingUrl: 'https://us02web.zoom.us/j/9' }) })
     const ricList = (await (await app.request('/calls', { headers: sam })).json()) as unknown[]
     const tylanList = (await (await app.request('/calls', { headers: owner })).json()) as unknown[]
     expect(ricList).toHaveLength(1)
     expect(tylanList).toHaveLength(2)
-    const tylanCallId = calls.list().find((s) => s.seller.name === 'Tylan Miller')!.id
+    const tylanCallId = calls.list().find((s) => s.rep.name === 'Tylan Miller')!.id
     expect((await app.request(`/calls/${tylanCallId}`, { headers: sam })).status).toBe(404)
     expect((await app.request(`/calls/${ricCall.id}`, { headers: owner })).status).toBe(200)
   })
@@ -143,11 +143,11 @@ describe('a call, end to end through the API', () => {
 
     const state = calls.get(call.id)!
     expect(state.status).toBe('live')
-    expect(state.transcript.map((u) => u.seller)).toEqual([true, false])
-    expect(promptFor(state, 0)).toContain('SELLER (Tylan): How many calls do you get?')
+    expect(state.transcript.map((u) => u.rep)).toEqual([true, false])
+    expect(promptFor(state, 0)).toContain('REP (Tylan): How many calls do you get?')
     expect(promptFor(state, 0)).toContain('PROSPECT (Marcus): About 60 a month')
 
-    // The prospect's screen shows nothing until the seller turns the math on.
+    // The prospect's screen shows nothing until the rep turns the math on.
     expect(prospectView(state).said).toEqual({})
     await app.request(`/calls/${call.id}/math`, { method: 'POST', headers: owner, body: JSON.stringify({ show: true }) })
     expect(prospectView(calls.get(call.id)!).said.leads?.value).toBe(720)
@@ -158,7 +158,7 @@ describe('a call, end to end through the API', () => {
   })
 
   it('serves the prospect view only with the screen token', async () => {
-    const call = await calls.start({ meetingUrl: 'https://meet.google.com/abc-defg-hij', seller: TYLAN })
+    const call = await calls.start({ meetingUrl: 'https://meet.google.com/abc-defg-hij', rep: TYLAN })
     expect((await app.request(`/screen/${call.id}/events?t=nope`)).status).toBe(404)
     const t = new URL(calls.screenUrl(call.id)).searchParams.get('t')!
     const ctrl = new AbortController()
@@ -166,7 +166,7 @@ describe('a call, end to end through the API', () => {
     expect(res.headers.get('content-type')).toBe('text/event-stream')
     const reader = res.body!.getReader()
     const first = new TextDecoder().decode((await reader.read()).value)
-    expect(JSON.parse(first.replace(/^data: /, ''))).toMatchObject({ seller: 'Tylan', showMath: false, said: {} })
+    expect(JSON.parse(first.replace(/^data: /, ''))).toMatchObject({ rep: 'Tylan', showMath: false, said: {} })
     ctrl.abort()
   })
 
@@ -179,14 +179,14 @@ describe('a call, end to end through the API', () => {
 describe('applying what the model found', () => {
   const base = new Calls({ recall: fakeRecall(), extractor: async () => none, publicUrl: 'x', botName: 'b' })
   it('ignores out-of-range numbers and never moves the step backwards', async () => {
-    const s = await base.start({ meetingUrl: 'https://meet.google.com/abc', seller: TYLAN })
+    const s = await base.start({ meetingUrl: 'https://meet.google.com/abc', rep: TYLAN })
     const a = applyExtraction({ ...s, step: 3 }, { ...none, numbers: [{ lever: 'conv', value: 20, quote: '20%' }, { lever: 'margin', value: 0.25, quote: '25 cents' }], step: 1 }, 5)
     expect(a.said.conv).toBeUndefined()
     expect(a.said.margin?.value).toBe(0.25)
     expect(a.step).toBe(3)
   })
   it('lifts the leak lever when the money question is asked', async () => {
-    const s = await base.start({ meetingUrl: 'https://meet.google.com/abc', seller: TYLAN })
+    const s = await base.start({ meetingUrl: 'https://meet.google.com/abc', rep: TYLAN })
     const a = applyExtraction(s, { ...none, leak: { lever: 'conv', evidence: 'voicemail after five' }, moneyQuestion: 'what would that be worth?', step: 3 }, 9)
     expect(a.liftLever).toBe('conv')
     expect(a.moneyQuestion?.text).toMatch(/worth/)

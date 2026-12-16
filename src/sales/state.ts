@@ -12,8 +12,8 @@ export type CallState = {
   meetingUrl: string
   prospect: string | null
   /** Who runs this call. Only they (and admins) see it; later, their commission. */
-  seller: { name: string; email: string }
-  /** The name the bot joins the meeting with, chosen by the seller. */
+  rep: { name: string; email: string }
+  /** The name the bot joins the meeting with, chosen by the rep. */
   botName: string
   /**
    * scheduled: the bot waits for join time; joining / waiting (waiting room) / live: in the
@@ -28,13 +28,13 @@ export type CallState = {
   source?: 'link' | 'booking' | 'calendar'
   /** The Recall Calendar V2 event that schedules this bot, when it came from a calendar. */
   calendarEventId?: string | null
-  /** The seller switched the bot off for this meeting; calendar syncs leave it off. */
+  /** The rep switched the bot off for this meeting; calendar syncs leave it off. */
   optedOut?: boolean
   /** Who the notes go to in the CRM. */
   prospectEmail: string | null
   /** After the meeting: Recall's transcript, the summary and the CRM write. */
   notes: Notes | null
-  /** When the live-screen link went to the seller in Slack; null until the bot is in. */
+  /** When the live-screen link went to the rep in Slack; null until the bot is in. */
   linkSentAt?: number | null
   startedAt: number
   transcript: Utterance[]
@@ -129,11 +129,11 @@ export function copilotView(s: CallState) {
 
 /**
  * The prospect's view on the bot's camera: only what they said, never estimates,
- * offers or coaching. Empty unless the seller turned the math on.
+ * offers or coaching. Empty unless the rep turned the math on.
  */
 export function prospectView(s: CallState) {
   return {
-    seller: s.seller.name.split(/\s+/)[0] ?? s.seller.name,
+    rep: s.rep.name.split(/\s+/)[0] ?? s.rep.name,
     botName: s.botName,
     prospect: s.prospect,
     showMath: s.showMath,

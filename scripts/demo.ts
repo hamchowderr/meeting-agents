@@ -27,7 +27,7 @@ let n = 0
 const recall = { createBot: async () => ({ id: 'demo-bot' }), leaveCall: async () => ({}) } as unknown as RecallClient
 const calls = new Calls({ recall, extractor: async () => ({ ...none, ...SCRIPT[n - 1]![2] }), publicUrl: 'http://localhost:4111', debounceMs: 50 })
 process.env.RECALL_API_KEY ||= 'demo-signing-material'
-process.env.SELLERS ||= 'Tylan Miller <tylan@otakusolutions.io> admin'
+process.env.REPS ||= 'Tylan Miller <tylan@otakusolutions.io> admin'
 
 const app = new Hono()
 for (const r of salesRoutes(calls)) app.on(r.method === 'ALL' ? ['GET', 'POST'] : [r.method], r.path, (r as unknown as { handler: never }).handler)
@@ -38,7 +38,7 @@ app.get('/demo-login', (c) => {
 })
 serve({ fetch: app.fetch, port: 4111 })
 
-const call = await calls.start({ meetingUrl: 'https://meet.google.com/demo-call', prospect: 'Ridge Flooring', seller: { name: 'Tylan Miller', email: 'tylan@otakusolutions.io' } })
+const call = await calls.start({ meetingUrl: 'https://meet.google.com/demo-call', prospect: 'Ridge Flooring', rep: { name: 'Tylan Miller', email: 'tylan@otakusolutions.io' } })
 calls.setShowMath(call.id, true)
 console.log(`co-pilot: http://localhost:4111/demo-login?to=/app/live/${call.id}`)
 console.log(`bot screen: ${calls.screenUrl(call.id)}`)

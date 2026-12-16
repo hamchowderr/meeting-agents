@@ -1,10 +1,10 @@
 import crypto from 'node:crypto'
 import type { Context } from 'hono'
-import { type Seller, sellersFromEnv } from './sellers'
+import { type Rep, repsFromEnv } from './reps'
 
 /**
- * Email-code sign-in for sellers, with no database and no extra secret:
- * a 6-digit code goes to a listed seller's email through the hub (FluentCRM), and
+ * Email-code sign-in for reps, with no database and no extra secret:
+ * a 6-digit code goes to a listed rep's email through the hub (FluentCRM), and
  * the session is a signed cookie. The signing key is SESSION_SECRET if set, else
  * derived from RECALL_API_KEY, so sessions survive a restart and rotate with that key.
  */
@@ -28,7 +28,7 @@ export function sessionToken(email: string, now = Date.now()): string {
   return `${payload}.${sign(payload)}`
 }
 
-export function sellerFromToken(token: string | undefined, sellers: Seller[] = sellersFromEnv(), now = Date.now()): Seller | null {
+export function repFromToken(token: string | undefined, reps: Rep[] = repsFromEnv(), now = Date.now()): Rep | null {
   if (!token) return null
   const [payload, sig] = token.split('.')
   if (!payload || !sig) return null
@@ -38,20 +38,20 @@ export function sellerFromToken(token: string | undefined, sellers: Seller[] = s
   try {
     const { e, x } = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { e: string; x: number }
     if (x < now) return null
-    // Removing someone from SELLERS ends their sessions too.
-    return sellers.find((s) => s.email === e) ?? null
+    // Removing someone from REPS ends their sessions too.
+    return reps.find((s) => s.email === e) ?? null
   } catch {
     return null
   }
 }
 
-export function sellerFrom(c: Context): Seller | null {
+export function repFrom(c: Context): Rep | null {
   const cookie = c.req.header('cookie') ?? ''
   const token = cookie
     .split(/;\s*/)
     .find((p) => p.startsWith(`${COOKIE}=`))
     ?.slice(COOKIE.length + 1)
-  return sellerFromToken(token)
+  return repFromToken(token)
 }
 
 export function sessionCookie(email: string, secure: boolean): string {

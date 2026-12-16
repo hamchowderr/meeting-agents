@@ -102,7 +102,7 @@ describe('bookings, webhooks and notes through the API', () => {
   const summarizer = vi.fn(async () => SUMMARY)
 
   beforeEach(() => {
-    process.env.SELLERS = 'Tylan Miller <tylan@otakusolutions.io> admin, Sam Seller <seller@example.com>'
+    process.env.REPS = 'Tylan Miller <tylan@otakusolutions.io> admin, Sam Rep <rep@example.com>'
     process.env.BOOKINGS_SECRET = HOOK
     process.env.RECALL_WEBHOOK_VERIFICATION_SECRET = WHSEC
     recall = fakeRecall()
@@ -116,9 +116,9 @@ describe('bookings, webhooks and notes through the API', () => {
 
   const book = (body: Record<string, unknown>, secret = HOOK) =>
     app.request('/bookings', { method: 'POST', headers: { 'x-hook-secret': secret, 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  const booking = { bookingId: 501, status: 'scheduled', seller: 'sam', prospectName: 'Marcus Reed', prospectEmail: 'marcus@ridge.example', meetingUrl: 'https://meet.google.com/abc-defg-hij' }
+  const booking = { bookingId: 501, status: 'scheduled', rep: 'sam', prospectName: 'Marcus Reed', prospectEmail: 'marcus@ridge.example', meetingUrl: 'https://meet.google.com/abc-defg-hij' }
 
-  it("schedules one bot per booking, under the booking's seller, at the meeting start", async () => {
+  it("schedules one bot per booking, under the booking's rep, at the meeting start", async () => {
     const startAt = inAnHour()
     expect((await book({ ...booking, startAt }, 'wrong')).status).toBe(401)
     const res = await book({ ...booking, startAt })
@@ -127,7 +127,7 @@ describe('bookings, webhooks and notes through the API', () => {
     const sent = recall.createBot.mock.calls[0]![0] as { joinAt: Date; botName: string; metadata: Record<string, string>; joinMessage: string }
     expect(sent.joinAt.toISOString()).toBe(new Date(startAt).toISOString())
     expect(sent.botName).toBe("Sam's notetaker")
-    expect(sent.metadata).toMatchObject({ bookingId: '501', seller: 'seller@example.com' })
+    expect(sent.metadata).toMatchObject({ bookingId: '501', rep: 'rep@example.com' })
     expect(sent.joinMessage).toMatch(/being recorded/)
 
     // The same booking posted again keeps its one bot.
@@ -141,7 +141,7 @@ describe('bookings, webhooks and notes through the API', () => {
     await book({ ...booking, startAt: new Date(Date.now() + 7200_000).toISOString() })
     expect(recall.deleteBot).toHaveBeenCalledWith('bot_1')
     expect(recall.createBot).toHaveBeenCalledTimes(2)
-    const res = await book({ bookingId: 501, status: 'cancelled', seller: 'sam' })
+    const res = await book({ bookingId: 501, status: 'cancelled', rep: 'sam' })
     expect(await res.json()).toMatchObject({ status: 'cancelled' })
     expect(recall.deleteBot).toHaveBeenLastCalledWith('bot_2')
   })
@@ -149,13 +149,20 @@ describe('bookings, webhooks and notes through the API', () => {
   it('removes the bot from the call when Recall will no longer delete it', async () => {
     await book({ ...booking, startAt: inAnHour() })
     recall.deleteBot.mockRejectedValueOnce(new RecallError('Only non-dispatched bots can be deleted', 400, null))
-    await book({ bookingId: 501, status: 'cancelled', seller: 'sam' })
+    await book({ bookingId: 501, status: 'cancelled', rep: 'sam' })
     expect(recall.leaveCall).toHaveBeenCalledWith('bot_1')
   })
 
-  it('creates no bot for a booking without a meeting link or for an unknown seller', async () => {
+  it("accepts the hub's old 'seller' key for the rep", async () => {
+    const { rep, ...rest } = booking
+    const res = await book({ ...rest, seller: rep, startAt: inAnHour() })
+    expect(res.status).toBe(201)
+    expect(recall.createBot).toHaveBeenCalledTimes(1)
+  })
+
+  it('creates no bot for a booking without a meeting link or for an unknown rep', async () => {
     expect(await (await book({ ...booking, meetingUrl: '+1 555 0100', startAt: inAnHour() })).json()).toEqual({ ok: true, skipped: 'no_meeting_link' })
-    expect((await book({ ...booking, seller: 'nobody', startAt: inAnHour() })).status).toBe(422)
+    expect((await book({ ...booking, rep: 'nobody', startAt: inAnHour() })).status).toBe(422)
     expect(recall.createBot).not.toHaveBeenCalled()
   })
 
@@ -196,7 +203,7 @@ describe('bookings, webhooks and notes through the API', () => {
     expect(summarizer).toHaveBeenCalledTimes(1)
 
     const note = crm.log.find((c) => c.path === '/subscribers/42/notes')!
-    expect(note.body).toMatchObject({ note: { title: 'Meeting with Sam Seller', type: 'meeting' } })
+    expect(note.body).toMatchObject({ note: { title: 'Meeting with Sam Rep', type: 'meeting' } })
     expect(JSON.stringify(note.body)).toContain('Proposal Friday')
     expect(crm.log.filter((c) => c.path === '/subscribers/42/notes')).toHaveLength(1)
     expect(crm.log.find((c) => c.path === '/subscribers/sync-segments')!.body).toEqual({ type: 'tags', subscribers: [42], attach: [7], detach: [] })
@@ -217,30 +224,42 @@ describe('bookings, webhooks and notes through the API', () => {
     expect(await again.load()).toBe(1)
     expect(again.byBot('bot_1')).toMatchObject({ id: call, bookingId: '501', status: 'scheduled', prospectEmail: 'marcus@ridge.example' })
     // The restored call still refuses a duplicate bot for its booking.
-    await again.start({ meetingUrl: booking.meetingUrl, joinAt: new Date(again.get(call)!.joinAt), bookingId: '501', seller: { name: 'Sam Seller', email: 'seller@example.com' } })
+    await again.start({ meetingUrl: booking.meetingUrl, joinAt: new Date(again.get(call)!.joinAt), bookingId: '501', rep: { name: 'Sam Rep', email: 'rep@example.com' } })
     expect(recall.createBot).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('the live-screen link in Slack', () => {
-  it('DMs the call seller once, when the bot reaches the waiting room or the meeting', async () => {
+  it('DMs the call rep once, when the bot reaches the waiting room or the meeting', async () => {
     const dm = vi.fn(async (_email: string, _text: string) => {})
     const recall = fakeRecall()
     const calls = new Calls({ recall: recall as never, extractor: async () => none, dm, publicUrl: 'https://sales.example', debounceMs: 0 })
-    const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), prospect: 'Ridge Flooring', seller: { name: 'Sam Seller', email: 'seller@example.com' } })
+    const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), prospect: 'Ridge Flooring', rep: { name: 'Sam Rep', email: 'rep@example.com' } })
     calls.botStatus('bot_1', 'joining_call', null)
     expect(dm).not.toHaveBeenCalled()
     calls.botStatus('bot_1', 'in_waiting_room', null)
     calls.botStatus('bot_1', 'in_call_recording', null)
     calls.addUtterance(s.id, { speakerId: 1, speaker: 'Sam', isHost: true, text: 'hi', at: 1 })
     await vi.waitFor(() => expect(dm).toHaveBeenCalledTimes(1))
-    expect(dm.mock.calls[0]![0]).toBe('seller@example.com')
+    expect(dm.mock.calls[0]![0]).toBe('rep@example.com')
     expect(dm.mock.calls[0]![1]).toContain(`https://sales.example/app/live/${s.id}`)
     expect(dm.mock.calls[0]![1]).toMatch(/waiting room/)
   })
 
   it('maps sign-in emails to Slack member ids', async () => {
     const { parseSlackUsers } = await import('../src/notify/slack')
-    expect(parseSlackUsers('tylan@otakusolutions.io=U1, Seller@example.com = U2')).toEqual(new Map([['tylan@otakusolutions.io', 'U1'], ['seller@example.com', 'U2']]))
+    expect(parseSlackUsers('tylan@otakusolutions.io=U1, Rep@example.com = U2')).toEqual(new Map([['tylan@otakusolutions.io', 'U1'], ['rep@example.com', 'U2']]))
+  })
+})
+
+describe('the rename to "rep"', () => {
+  it('reads calls saved under the old key names', async () => {
+    const { upgradeStored } = await import('../src/sales/calls')
+    const row = { hookSecret: 'h', screenToken: 't', recordingId: null, transcriptId: null, state: { id: 'c1', seller: { name: 'Sam Rep', email: 'rep@example.com' }, transcript: [{ speaker: 'Sam', text: 'hi', seller: true }, { speaker: 'Marcus', text: 'yo' }] } }
+    const up = upgradeStored(row as never)
+    expect(up.state.rep).toEqual({ name: 'Sam Rep', email: 'rep@example.com' })
+    expect(up.state).not.toHaveProperty('seller')
+    expect(up.state.transcript).toEqual([{ speaker: 'Sam', text: 'hi', rep: true }, { speaker: 'Marcus', text: 'yo' }])
+    expect(upgradeStored(up)).toBe(up)
   })
 })

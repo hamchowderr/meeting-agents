@@ -1,7 +1,7 @@
 import { createClient } from '@libsql/client'
 import { Hono } from 'hono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { sellerForMailbox } from '../src/auth/sellers'
+import { repForMailbox } from '../src/auth/reps'
 import { salesRoutes } from '../src/mastra/routes'
 import { type RecordRule, decide, deduplicationKey, eventFacts, meetingPlatform, ruleFromEnv } from '../src/recall/calendar'
 import { RecallClient, type RecallCalendarEvent } from '../src/recall/client'
@@ -75,16 +75,16 @@ describe('the calendar opt-in rule', () => {
     expect(meetingPlatform('https://us02web.zoom.us/j/123')).toBe('zoom')
     expect(meetingPlatform('not a link')).toBeNull()
   })
-  it("uses Recall's deduplicate-all key and the sellers' domains", () => {
+  it("uses Recall's deduplicate-all key and the reps' domains", () => {
     expect(deduplicationKey({ start_time: '2026-12-20T17:00:00Z', meeting_url: 'https://meet.google.com/abc' })).toBe('2026-12-20T17:00:00Z-https://meet.google.com/abc')
     expect(ruleFromEnv(['tylan@otakusolutions.io'], { INTERNAL_DOMAINS: 'Otaku.dev' })).toEqual({ kind: 'external', tag: '[notetaker]', internalDomains: ['otakusolutions.io', 'otaku.dev'] })
     expect(ruleFromEnv([], { CALENDAR_RECORD_RULE: 'off' }).kind).toBe('off')
   })
-  it('maps a calendar mailbox to its seller', () => {
-    const sellers = [{ name: 'Tylan Miller', email: OWNER, admin: true }]
-    expect(sellerForMailbox('TYLAN@otakusolutions.io', sellers, '')?.name).toBe('Tylan Miller')
-    expect(sellerForMailbox('admin@otakusolutions.io', sellers, 'admin@otakusolutions.io=tylan@otakusolutions.io')?.email).toBe(OWNER)
-    expect(sellerForMailbox('someone@else.example', sellers, '')).toBeUndefined()
+  it('maps a calendar mailbox to its rep', () => {
+    const reps = [{ name: 'Tylan Miller', email: OWNER, admin: true }]
+    expect(repForMailbox('TYLAN@otakusolutions.io', reps, '')?.name).toBe('Tylan Miller')
+    expect(repForMailbox('admin@otakusolutions.io', reps, 'admin@otakusolutions.io=tylan@otakusolutions.io')?.email).toBe(OWNER)
+    expect(repForMailbox('someone@else.example', reps, '')).toBeUndefined()
   })
 })
 
@@ -119,7 +119,7 @@ describe('calendar scheduling through the webhook', () => {
   const dm = vi.fn(async (_to: string, _text: string) => {})
 
   beforeEach(() => {
-    process.env.SELLERS = 'Tylan Miller <tylan@otakusolutions.io> admin, Sam Seller <seller@example.com>'
+    process.env.REPS = 'Tylan Miller <tylan@otakusolutions.io> admin, Sam Rep <rep@example.com>'
     process.env.BOOKINGS_SECRET = 'hook'
     process.env.RECALL_WEBHOOK_VERIFICATION_SECRET = WHSEC
     events = [
@@ -139,7 +139,7 @@ describe('calendar scheduling through the webhook', () => {
       dm,
       publicUrl: 'https://notes.example',
       debounceMs: 0,
-      sellerForMailbox: (m) => sellerForMailbox(m, [{ name: 'Tylan Miller', email: OWNER, admin: true }], ''),
+      repForMailbox: (m) => repForMailbox(m, [{ name: 'Tylan Miller', email: OWNER, admin: true }], ''),
       recordRule: RULE,
     })
     app = new Hono()
@@ -157,7 +157,7 @@ describe('calendar scheduling through the webhook', () => {
     expect(key).toBe(deduplicationKey(events[0]!))
     expect(config).not.toHaveProperty('meeting_url')
     expect(config).not.toHaveProperty('join_at')
-    expect(config).toMatchObject({ bot_name: "Tylan's notetaker", recording_config: { transcript: { provider: { recallai_streaming: { mode: 'prioritize_low_latency' } } } }, metadata: { source: 'calendar', calendarEventId: 'ev_1', seller: OWNER } })
+    expect(config).toMatchObject({ bot_name: "Tylan's notetaker", recording_config: { transcript: { provider: { recallai_streaming: { mode: 'prioritize_low_latency' } } } }, metadata: { source: 'calendar', calendarEventId: 'ev_1', rep: OWNER } })
     const call = calls.list()[0]!
     expect(call).toMatchObject({ source: 'calendar', status: 'scheduled', botId: 'cal_bot_1', prospect: 'Marcus Reed', prospectEmail: 'marcus@ridge.example', calendarEventId: 'ev_1' })
     expect((config as { recording_config: { realtime_endpoints: { url: string }[] } }).recording_config.realtime_endpoints[0]!.url).toContain(`/recall/transcript/${call.id}?s=`)
@@ -181,7 +181,7 @@ describe('calendar scheduling through the webhook', () => {
     expect(calls.list()[0]!.status).toBe('cancelled')
   })
 
-  it('keeps a meeting the seller switched off', async () => {
+  it('keeps a meeting the rep switched off', async () => {
     await sync()
     const call = calls.list()[0]!
     await calls.optOut(call.id)
@@ -194,7 +194,7 @@ describe('calendar scheduling through the webhook', () => {
 
   it('never sends two bots when a booking and the calendar both hold the meeting', async () => {
     // Booking first: the calendar event links to it.
-    const booked = await calls.start({ meetingUrl: 'https://meet.google.com/abc-defg-hij/', joinAt: new Date(events[0]!.start_time), bookingId: 'b1', seller: { name: 'Tylan Miller', email: OWNER } })
+    const booked = await calls.start({ meetingUrl: 'https://meet.google.com/abc-defg-hij/', joinAt: new Date(events[0]!.start_time), bookingId: 'b1', rep: { name: 'Tylan Miller', email: OWNER } })
     const r = await sync()
     expect(r.linked).toBe(1)
     expect(recall.scheduleCalendarEventBot).not.toHaveBeenCalled()
@@ -207,17 +207,17 @@ describe('calendar scheduling through the webhook', () => {
     const res = await app.request('/bookings', {
       method: 'POST',
       headers: { 'x-hook-secret': 'hook', 'content-type': 'application/json' },
-      body: JSON.stringify({ bookingId: 77, status: 'scheduled', seller: 'tylan', prospectName: 'Marcus Reed', prospectEmail: 'marcus@ridge.example', startAt: events[0]!.start_time, meetingUrl: events[0]!.meeting_url }),
+      body: JSON.stringify({ bookingId: 77, status: 'scheduled', rep: 'tylan', prospectName: 'Marcus Reed', prospectEmail: 'marcus@ridge.example', startAt: events[0]!.start_time, meetingUrl: events[0]!.meeting_url }),
     })
     expect(res.status).toBe(201)
     expect(recall.createBot).not.toHaveBeenCalled()
     expect(calls.get(fromCal.id)).toMatchObject({ bookingId: '77', status: 'scheduled' })
   })
 
-  it('ignores calendars of people who are not sellers', async () => {
+  it('ignores calendars of people who are not reps', async () => {
     recall.getCalendar.mockResolvedValueOnce({ id: 'cal_1', platform: 'google_calendar', platform_email: 'stranger@else.example', status: 'connected' })
     const r = await sync()
-    expect(r.skipped.not_a_seller).toBe(1)
+    expect(r.skipped.not_a_rep).toBe(1)
     expect(recall.listCalendarEvents).not.toHaveBeenCalled()
   })
 
