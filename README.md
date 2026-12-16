@@ -94,6 +94,7 @@ accept the same links.
   - A booking and a calendar event for the same meeting (same link and start minute) share one call and one bot, whichever arrives first.
   - `POST /calls/:id/skip` switches the bot off for one meeting; later syncs leave it off.
   - The calendar's mailbox must be a rep's email, or be mapped to one in `CALENDAR_MAILBOXES` (`calendar@x=rep@x`). Other calendars get no bots.
+  - **Who gets the CRM note.** Recall matches meeting participants to the invitation and puts each speaker's `email` on calendar-scheduled bots' transcript lines (Recall enables this per workspace on request). The call keeps the guests who spoke (`attendees`), leaving out the rep and internal domains. The note goes to the invited prospect if they spoke; otherwise to the first matched guest who did.
   - `calendar.update` re-reads the calendar; a disconnect sends its rep a Slack DM.
   - Google sends calendar sign-ins to `/calendar/oauth/callback` (our redirect URI), which passes only `state`, `code`, `error` and Recall's setup probe on to Recall's regional callback (`RECALL_CALENDAR_CALLBACK_URL` overrides it).
 

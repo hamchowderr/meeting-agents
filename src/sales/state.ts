@@ -32,6 +32,8 @@ export type CallState = {
   optedOut?: boolean
   /** Who the notes go to in the CRM. */
   prospectEmail: string | null
+  /** Guests who spoke and whom Recall matched to a calendar invitee, in order of first words. */
+  attendees?: { name: string; email: string }[]
   /** After the meeting: Recall's transcript, the summary and the CRM write. */
   notes: Notes | null
   /** When the live-screen link went to the rep in Slack; null until the bot is in. */

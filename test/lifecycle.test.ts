@@ -209,6 +209,18 @@ describe('bookings, webhooks and notes through the API', () => {
     expect(crm.log.find((c) => c.path === '/subscribers/sync-segments')!.body).toEqual({ type: 'tags', subscribers: [42], attach: [7], detach: [] })
   })
 
+  it('writes the note to the guest who actually spoke when the invitee never joined', async () => {
+    const { call } = (await (await book({ ...booking, prospectEmail: 'owner@ridge.example', startAt: inAnHour() })).json()) as { call: string }
+    calls.addUtterance(call, { speakerId: 2, speaker: 'Marcus Reed', isHost: false, text: 'Happy to be here', at: 3, email: 'marcus@ridge.example' })
+    expect(calls.get(call)!.attendees).toEqual([{ name: 'Marcus Reed', email: 'marcus@ridge.example' }])
+    await app.request('/recall/webhook', signed({ event: 'recording.done', data: { data: { code: 'done' }, recording: { id: 'rec_1' }, bot: { id: 'bot_1' } } }))
+    await app.request('/recall/webhook', signed({ event: 'transcript.done', data: { data: { code: 'done' }, transcript: { id: 'tr_1' }, recording: { id: 'rec_1' }, bot: { id: 'bot_1' } } }))
+    await vi.waitFor(() => expect(calls.get(call)!.notes?.status).toBe('done'))
+    const searches = crm.log.filter((c) => c.path.startsWith('/subscribers?search')).map((c) => decodeURIComponent(c.path))
+    expect(searches.some((p) => p.includes('marcus@ridge.example'))).toBe(true)
+    expect(searches.some((p) => p.includes('owner@ridge.example'))).toBe(false)
+  })
+
   it('records a failed transcript without touching the CRM', async () => {
     const { call } = (await (await book({ ...booking, startAt: inAnHour() })).json()) as { call: string }
     await app.request('/recall/webhook', signed({ event: 'transcript.failed', data: { data: { code: 'failed', sub_code: 'audio_empty' }, bot: { id: 'bot_1' } } }))
