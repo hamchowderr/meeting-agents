@@ -11,7 +11,7 @@ export { isMeetingLink, meetingPlatform, type MeetingPlatform } from './platform
 
 /**
  * The opt-in rule, from CALENDAR_RECORD_RULE:
- * - external: events with a meeting link and at least one guest outside the sellers' domains
+ * - external: events with a meeting link and at least one guest outside the reps' domains
  *   that the calendar owner has not declined (the default)
  * - tagged: events whose title contains CALENDAR_RECORD_TAG ("[notetaker]" by default)
  * - off: no automatic bots; calendars only sync
@@ -115,9 +115,9 @@ function normalizeLink(url: string): string {
   }
 }
 
-export function ruleFromEnv(sellerEmails: string[], env: NodeJS.ProcessEnv = process.env): RecordRule {
+export function ruleFromEnv(repEmails: string[], env: NodeJS.ProcessEnv = process.env): RecordRule {
   const kind = env.CALENDAR_RECORD_RULE === 'tagged' || env.CALENDAR_RECORD_RULE === 'off' ? env.CALENDAR_RECORD_RULE : 'external'
-  const fromSellers = sellerEmails.map((e) => e.split('@')[1] ?? '').filter(Boolean)
+  const fromReps = repEmails.map((e) => e.split('@')[1] ?? '').filter(Boolean)
   const extra = (env.INTERNAL_DOMAINS ?? '').split(',').map((d) => d.trim().toLowerCase()).filter(Boolean)
-  return { kind, tag: env.CALENDAR_RECORD_TAG || '[notetaker]', internalDomains: [...new Set([...fromSellers, ...extra])] }
+  return { kind, tag: env.CALENDAR_RECORD_TAG || '[notetaker]', internalDomains: [...new Set([...fromReps, ...extra])] }
 }

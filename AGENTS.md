@@ -7,7 +7,7 @@
 - The prospect's screen must never show estimates, offers or coaching (`prospectView`).
 - Tests run with no network: `npm test` starts AIMock and runs vitest with `USE_AIMOCK=true`; the real
   agent answers from `fixtures/`. A new model behaviour ships with a fixture and a test.
-- Each call belongs to a seller (`SELLERS`); routes return only the signed-in seller's calls, or all for an admin.
+- Each call belongs to a rep (`REPS`); routes return only the signed-in rep's calls, or all for an admin.
 - Tests run with no network: `scripts/demo.ts` plays a scripted call through the real routes.
 - Never mention outside training programs or their authors in anything client- or partner-facing.
 

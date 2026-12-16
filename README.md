@@ -8,10 +8,10 @@ prospect's own numbers on the bot's camera.
 
 ## How a call works
 
-1. Open `https://<domain>/app/`, sign in with the code emailed to you (sellers are listed in
-   `SELLERS`; Tylan and Sam each see only their own calls, an admin sees all), paste a Zoom, Meet or
+1. Open `https://<domain>/app/`, sign in with the code emailed to you (reps are listed in
+   `REPS`; Tylan and Sam each see only their own calls, an admin sees all), paste a Zoom, Meet or
    Teams link, press **Send the bot**.
-2. Recall sends the bot into the meeting under the name the seller picks (default "<first name>'s notetaker") with low-latency streaming transcription
+2. Recall sends the bot into the meeting under the name the rep picks (default "<first name>'s notetaker") with low-latency streaming transcription
    (1-3 s, English). Each finished line is posted to `/recall/transcript/:id`.
 3. After each burst of lines, the `sales-call` agent (Claude Haiku 5.5, structured output; AIMock in tests)
    reports what the new lines add: numbers the prospect said, goal, leak, money question,
@@ -35,9 +35,9 @@ memory only.
 | `src/mastra/tools/recall.ts` | Tools so other agents can send the bot to a meeting |
 | `src/store/calls-db.ts` | Saved calls |
 | `src/crm/fluentcrm.ts` | Sign-in emails and meeting notes in FluentCRM |
-| `src/notify/slack.ts` | Slack messages to the seller |
+| `src/notify/slack.ts` | Slack messages to the rep |
 | `src/sales/summary.ts` | The `meeting-summary` agent and the CRM note |
-| `src/auth/` | Seller sign-in: emailed code through the hub, signed cookie |
+| `src/auth/` | Rep sign-in: emailed code through the hub, signed cookie |
 | `src/sales/model.ts` | The model switch: Claude Haiku 5.5, or AIMock with `USE_AIMOCK=true` |
 | `fixtures/` | AIMock answers for the sales-call agent |
 | `web/` | Vite + React + Tailwind: sign-in, start page, co-pilot, bot screen |
@@ -60,7 +60,7 @@ npm run build                                   # web app + Mastra server into .
 
 See `.env.example`. In production the values come from Infisical (Otaku Solutions,
 Production, `/otaku`): `RECALL_API_KEY`, `ANTHROPIC_API_KEY`, and the hub's `FLUENTCRM_AUTH` for sign-in
-codes (Client Desk's `DESK_FLUENTCRM_AUTH`). `SELLERS` is not a secret. Sessions are signed with a key
+codes (Client Desk's `DESK_FLUENTCRM_AUTH`). `REPS` is not a secret. Sessions are signed with a key
 derived from `RECALL_API_KEY` unless `SESSION_SECRET` is set. `RECALL_WEBHOOK_SECRET` is optional.
 
 ## Meeting platforms
@@ -82,18 +82,18 @@ accept the same links.
 
 ## How bots reach meetings
 
-- **Booked meetings (production path).** The hub's bookings snippet posts every booking on a seller's intro-call event to `POST /bookings` (header `X-Hook-Secret` = `BOOKINGS_SECRET`). The app creates a Recall bot with `join_at` set to the meeting start and stores booking id → bot id, so a repeated post never creates a second bot. A rescheduled booking replaces the scheduled bot; a cancelled one deletes it (or removes it from the call inside the last 10 minutes). A booking without a Zoom, Meet or Teams link gets no bot.
+- **Booked meetings (production path).** The hub's bookings snippet posts every booking on a rep's intro-call event to `POST /bookings` (header `X-Hook-Secret` = `BOOKINGS_SECRET`). The app creates a Recall bot with `join_at` set to the meeting start and stores booking id → bot id, so a repeated post never creates a second bot. A rescheduled booking replaces the scheduled bot; a cancelled one deletes it (or removes it from the call inside the last 10 minutes). A booking without a Zoom, Meet or Teams link gets no bot.
 - **Pasted link (unplanned calls).** The start page sends a bot to a link at once.
-- **Live-screen link.** When the bot reaches the waiting room or the meeting, the seller on that call (Tylan or Sam) gets a Slack DM from Perry's bot with the link to their live screen at `https://sales.otakusolutions.io/app/live/<call>`.
+- **Live-screen link.** When the bot reaches the waiting room or the meeting, the rep on that call (Tylan or Sam) gets a Slack DM from Perry's bot with the link to their live screen at `https://sales.otakusolutions.io/app/live/<call>`.
 - **Recording notice.** Every bot posts "This meeting is being recorded and transcribed" in the meeting chat when it joins.
-- **Synced calendars (Recall Calendar V2).** Meetings that never went through a booking (a prospect's own invite, a Teams invite) reach the bot through the seller's connected Google calendar. Recall syncs the events and sends `calendar.sync_events` to `/recall/webhook`; the app reads the changed events and decides (`src/recall/calendar.ts`):
-  - **Rule (`CALENDAR_RECORD_RULE`, default `external`):** a future event with a Zoom, Meet or Teams link, not deleted, cancelled or declined by the seller, with at least one guest outside the sellers' email domains (plus `INTERNAL_DOMAINS`). `tagged` records only events whose title holds `CALENDAR_RECORD_TAG` (`[notetaker]`); `off` syncs without bots.
-  - The bot is scheduled through Recall's Schedule Bot For Calendar Event with the same bot config as a pasted link (streaming transcript, camera page, chat notice) and Recall's deduplicate-all key `<start_time>-<meeting_url>`, so one meeting on two sellers' calendars gets one bot. The call is saved before Recall is asked.
+- **Synced calendars (Recall Calendar V2).** Meetings that never went through a booking (a prospect's own invite, a Teams invite) reach the bot through the rep's connected Google calendar. Recall syncs the events and sends `calendar.sync_events` to `/recall/webhook`; the app reads the changed events and decides (`src/recall/calendar.ts`):
+  - **Rule (`CALENDAR_RECORD_RULE`, default `external`):** a future event with a Zoom, Meet or Teams link, not deleted, cancelled or declined by the rep, with at least one guest outside the reps' email domains (plus `INTERNAL_DOMAINS`). `tagged` records only events whose title holds `CALENDAR_RECORD_TAG` (`[notetaker]`); `off` syncs without bots.
+  - The bot is scheduled through Recall's Schedule Bot For Calendar Event with the same bot config as a pasted link (streaming transcript, camera page, chat notice) and Recall's deduplicate-all key `<start_time>-<meeting_url>`, so one meeting on two reps' calendars gets one bot. The call is saved before Recall is asked.
   - A moved event moves its bot; an event that stops qualifying loses it; a deleted event is unscheduled by Recall.
   - A booking and a calendar event for the same meeting (same link and start minute) share one call and one bot, whichever arrives first.
   - `POST /calls/:id/skip` switches the bot off for one meeting; later syncs leave it off.
-  - The calendar's mailbox must be a seller's email, or be mapped to one in `CALENDAR_MAILBOXES` (`calendar@x=seller@x`). Other calendars get no bots.
-  - `calendar.update` re-reads the calendar; a disconnect sends its seller a Slack DM.
+  - The calendar's mailbox must be a rep's email, or be mapped to one in `CALENDAR_MAILBOXES` (`calendar@x=rep@x`). Other calendars get no bots.
+  - `calendar.update` re-reads the calendar; a disconnect sends its rep a Slack DM.
   - Google sends calendar sign-ins to `/calendar/oauth/callback` (our redirect URI), which passes only `state`, `code`, `error` and Recall's setup probe on to Recall's regional callback (`RECALL_CALENDAR_CALLBACK_URL` overrides it).
 
 ## Recall API versions

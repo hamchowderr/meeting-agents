@@ -4,8 +4,8 @@ import { registerApiRoute } from '@mastra/core/server'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import { mailerFromEnv, type SendCode } from '../auth/mail'
-import { type Seller, firstName, sellersFromEnv } from '../auth/sellers'
-import { Codes, clearCookie, sellerFrom, sessionCookie } from '../auth/session'
+import { type Rep, firstName, repsFromEnv } from '../auth/reps'
+import { Codes, clearCookie, repFrom, sessionCookie } from '../auth/session'
 import { isMeetingLink } from '../recall/platform'
 import { isFromRecall } from '../recall/verify'
 import { utteranceFrom } from '../recall/transcript'
@@ -17,10 +17,10 @@ const open = { requiresAuth: false } as const
 const denied = (c: Context) => c.json({ error: 'unauthorized', message: 'Sign in first' }, 401)
 const notFound = (c: Context) => c.json({ error: 'not_found', message: 'No such call' }, 404)
 
-/** The signed-in seller's call, or null: a seller sees their own calls, an admin sees all. */
-function ownCall(c: Context, calls: Calls, seller: Seller): CallState | null {
+/** The signed-in rep's call, or null: a rep sees their own calls, an admin sees all. */
+function ownCall(c: Context, calls: Calls, rep: Rep): CallState | null {
   const s = calls.get(c.req.param('id') ?? '')
-  return s && (seller.admin || s.seller.email === seller.email) ? s : null
+  return s && (rep.admin || s.rep.email === rep.email) ? s : null
 }
 
 /** Server-sent events: the view now, then again on every change. */
@@ -64,17 +64,18 @@ const startInput = z.object({
   botName: z.string().trim().max(100).nullish(),
 })
 
-/** What the hub posts for each booking on a seller's intro-call event, and each cancellation. */
-const bookingInput = z.object({
+/** What the hub posts for each booking on a rep's intro-call event, and each cancellation. */
+// The hub's bookings snippet still names the rep key `seller`; both names are read.
+const bookingInput = z.preprocess((v) => (v && typeof v === 'object' && !('rep' in v) && 'seller' in v ? { ...v, rep: (v as { seller: unknown }).seller } : v), z.object({
   bookingId: z.union([z.string(), z.number()]).transform(String),
   status: z.enum(['scheduled', 'cancelled']),
-  /** The seller key the booking records ("tylan", "sam"): matched to a seller's first name. */
-  seller: z.string().min(1),
+  /** The rep key the booking records ("tylan", "sam"): matched to a rep's first name. */
+  rep: z.string().min(1),
   prospectName: z.string().max(120).nullish(),
   prospectEmail: z.string().email().nullish(),
   startAt: z.string().datetime({ offset: true }).nullish(),
   meetingUrl: z.string().nullish(),
-})
+}))
 
 const RECALL_HEADERS = ['webhook-id', 'webhook-timestamp', 'webhook-signature', 'svix-id', 'svix-timestamp', 'svix-signature']
 
@@ -126,17 +127,17 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
   return [
     registerApiRoute('/health', { method: 'GET', ...open, handler: async (c) => c.json({ ok: true }) }),
 
-    // Sign-in: a code to a listed seller's email, then a signed cookie.
+    // Sign-in: a code to a listed rep's email, then a signed cookie.
     registerApiRoute('/auth/code', {
       method: 'POST',
       ...open,
       handler: async (c) => {
         const { email } = (await c.req.json().catch(() => ({}))) as { email?: string }
-        const seller = sellersFromEnv().find((s) => s.email === email?.trim().toLowerCase())
-        // Same answer either way, so the form doesn't reveal who is a seller.
-        if (seller) {
+        const rep = repsFromEnv().find((s) => s.email === email?.trim().toLowerCase())
+        // Same answer either way, so the form doesn't reveal who is a rep.
+        if (rep) {
           try {
-            await sendCode(seller, codes.issue(seller.email))
+            await sendCode(rep, codes.issue(rep.email))
           } catch (e) {
             console.error('sign-in email failed', e)
             return c.json({ error: 'email_failed', message: "The code couldn't be sent. Try again in a minute." }, 502)
@@ -150,18 +151,18 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       ...open,
       handler: async (c) => {
         const { email, code } = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string }
-        const seller = sellersFromEnv().find((s) => s.email === email?.trim().toLowerCase())
-        if (!seller || !code || !codes.check(seller.email, code.trim())) return c.json({ error: 'bad_code', message: 'That code is wrong or expired.' }, 401)
-        c.header('set-cookie', sessionCookie(seller.email, new URL(c.req.url).protocol === 'https:' || process.env.NODE_ENV === 'production'))
-        return c.json({ name: seller.name, email: seller.email, admin: seller.admin })
+        const rep = repsFromEnv().find((s) => s.email === email?.trim().toLowerCase())
+        if (!rep || !code || !codes.check(rep.email, code.trim())) return c.json({ error: 'bad_code', message: 'That code is wrong or expired.' }, 401)
+        c.header('set-cookie', sessionCookie(rep.email, new URL(c.req.url).protocol === 'https:' || process.env.NODE_ENV === 'production'))
+        return c.json({ name: rep.name, email: rep.email, admin: rep.admin })
       },
     }),
     registerApiRoute('/auth/me', {
       method: 'GET',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        return seller ? c.json({ name: seller.name, email: seller.email, admin: seller.admin }) : denied(c)
+        const rep = repFrom(c)
+        return rep ? c.json({ name: rep.name, email: rep.email, admin: rep.admin }) : denied(c)
       },
     }),
     registerApiRoute('/auth/logout', {
@@ -173,17 +174,17 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       },
     }),
 
-    // Sellers: start, list, watch and control their calls.
+    // Reps: start, list, watch and control their calls.
     registerApiRoute('/calls', {
       method: 'POST',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
         const parsed = startInput.safeParse(await c.req.json().catch(() => ({})))
         if (!parsed.success) return c.json({ error: 'invalid', message: parsed.error.issues[0]?.message ?? 'Invalid input' }, 400)
         try {
-          const s = await calls.start({ ...parsed.data, seller })
+          const s = await calls.start({ ...parsed.data, rep })
           return c.json(copilotView(s), 201)
         } catch (e) {
           return c.json({ error: 'recall_failed', message: e instanceof Error ? e.message : String(e) }, 502)
@@ -194,13 +195,13 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       method: 'GET',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
         return c.json(
-          calls.list(seller).map((s) => ({
+          calls.list(rep).map((s) => ({
             id: s.id,
             prospect: s.prospect,
-            seller: s.seller.name,
+            rep: s.rep.name,
             status: s.status,
             startedAt: s.startedAt,
             joinAt: s.joinAt,
@@ -216,9 +217,9 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       method: 'GET',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
-        const s = ownCall(c, calls, seller)
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        const s = ownCall(c, calls, rep)
         return s ? c.json(copilotView(s)) : notFound(c)
       },
     }),
@@ -226,9 +227,9 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       method: 'GET',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
-        const s = ownCall(c, calls, seller)
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        const s = ownCall(c, calls, rep)
         return s ? sse(c, calls, s.id, copilotView) : notFound(c)
       },
     }),
@@ -236,9 +237,9 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       method: 'POST',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
-        const own = ownCall(c, calls, seller)
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        const own = ownCall(c, calls, rep)
         if (!own) return notFound(c)
         const body = (await c.req.json().catch(() => ({}))) as { show?: boolean }
         return c.json({ showMath: calls.setShowMath(own.id, !!body.show)!.showMath })
@@ -248,9 +249,9 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       method: 'POST',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
-        const own = ownCall(c, calls, seller)
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        const own = ownCall(c, calls, rep)
         if (!own) return notFound(c)
         await calls.leave(own.id)
         return c.json({ ok: true })
@@ -262,9 +263,9 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       method: 'POST',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
-        const own = ownCall(c, calls, seller)
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        const own = ownCall(c, calls, rep)
         if (!own) return notFound(c)
         try {
           const s = await calls.optOut(own.id)
@@ -275,14 +276,14 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       },
     }),
 
-    // The seller's connected calendars (Recall Calendar V2), as last synced.
+    // The rep's connected calendars (Recall Calendar V2), as last synced.
     registerApiRoute('/calendars', {
       method: 'GET',
       ...open,
       handler: async (c) => {
-        const seller = sellerFrom(c)
-        if (!seller) return denied(c)
-        return c.json(calls.calendarsOf(seller.email).map((k) => ({ id: k.id, platform: k.platform, email: k.platform_email, status: k.status })))
+        const rep = repFrom(c)
+        if (!rep) return denied(c)
+        return c.json(calls.calendarsOf(rep.email).map((k) => ({ id: k.id, platform: k.platform, email: k.platform_email, status: k.status })))
       },
     }),
 
@@ -386,7 +387,7 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
       },
     }),
 
-    // The hub's bookings snippet: schedules the seller's bot for a booking, or cancels it.
+    // The hub's bookings snippet: schedules the rep's bot for a booking, or cancels it.
     registerApiRoute('/bookings', {
       method: 'POST',
       ...open,
@@ -401,8 +402,8 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
           const s = await calls.cancelBooking(b.bookingId)
           return c.json({ ok: true, call: s?.id ?? null, status: s?.status ?? 'none' })
         }
-        const seller = sellersFromEnv().find((s) => firstName(s).toLowerCase() === b.seller.toLowerCase())
-        if (!seller) return c.json({ error: 'unknown_seller', message: `No seller named ${b.seller}` }, 422)
+        const rep = repsFromEnv().find((s) => firstName(s).toLowerCase() === b.rep.toLowerCase())
+        if (!rep) return c.json({ error: 'unknown_rep', message: `No rep named ${b.rep}` }, 422)
         const link = meetingLink.safeParse(b.meetingUrl ?? '')
         if (!link.success) return c.json({ ok: true, skipped: 'no_meeting_link' })
         if (!b.startAt) return c.json({ error: 'invalid', message: 'startAt is required' }, 400)
@@ -413,7 +414,7 @@ export function salesRoutes(calls: Calls, opts: { webDist?: string; sendCode?: S
             bookingId: b.bookingId,
             prospect: b.prospectName,
             prospectEmail: b.prospectEmail,
-            seller,
+            rep,
           })
           return c.json({ ok: true, call: s.id, bot: s.botId, status: s.status, joinAt: new Date(s.joinAt).toISOString() }, 201)
         } catch (e) {

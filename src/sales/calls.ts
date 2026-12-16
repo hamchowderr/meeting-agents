@@ -5,7 +5,7 @@ import { type RecallCalendar, type RecallClient, RecallError, createBotBody, rea
 import type { Utterance } from '../recall/transcript'
 import type { SendDm } from '../notify/slack'
 import type { CallStore, StoredCall } from '../store/calls-db'
-import { type Extractor, isSeller } from './extract'
+import { type Extractor, isRep } from './extract'
 import { type CallState, type Notes, applyExtraction } from './state'
 import { type Summarizer, noteHtml } from './summary'
 
@@ -25,7 +25,7 @@ export type CallsOptions = {
   recall: RecallClient | null
   extractor: Extractor
   publicUrl: string
-  /** Bot name when the seller picks none; defaults to "<first name>'s notetaker". */
+  /** Bot name when the rep picks none; defaults to "<first name>'s notetaker". */
   botName?: string
   /** Wait this long after the last line before asking the model, so one pass covers a burst. */
   debounceMs?: number
@@ -34,10 +34,10 @@ export type CallsOptions = {
   /** Writes the meeting note to the prospect's CRM contact. Without it, notes stay in the app. */
   crm?: CrmApi | null
   summarizer?: Summarizer
-  /** DMs the call's seller the live-screen link when the bot gets into the meeting. */
+  /** DMs the call's rep the live-screen link when the bot gets into the meeting. */
   dm?: SendDm | null
-  /** The seller who owns a synced calendar's mailbox; calendars of anyone else get no bots. */
-  sellerForMailbox?: (email: string) => { name: string; email: string } | undefined
+  /** The rep who owns a synced calendar's mailbox; calendars of anyone else get no bots. */
+  repForMailbox?: (email: string) => { name: string; email: string } | undefined
   /** Which synced calendar events get a bot. Without it, calendars sync but get no bots. */
   recordRule?: RecordRule
 }
@@ -50,7 +50,7 @@ export type StartInput = {
   prospect?: string | null
   prospectEmail?: string | null
   botName?: string | null
-  seller: { name: string; email: string }
+  rep: { name: string; email: string }
   /** When the bot joins; omitted means now. */
   joinAt?: Date
   /** A hub booking id: the same booking never gets a second bot. */
@@ -69,11 +69,23 @@ const BOT_STATUS: Record<string, CallState['status']> = {
   fatal: 'failed',
 }
 
+/**
+ * Calls saved before the rename to "rep" keep the old keys (`seller` on the call and on each
+ * transcript line); they are read under the new names.
+ */
+export function upgradeStored(row: StoredCall): StoredCall {
+  const state = row.state as unknown as Record<string, unknown>
+  if (state.rep || !('seller' in state)) return row
+  const { seller: rep, transcript, ...rest } = state
+  const lines = (transcript as Record<string, unknown>[]).map(({ seller: flag, ...u }) => (flag === undefined ? u : { ...u, rep: flag }))
+  return { ...row, state: { ...rest, rep, transcript: lines } as unknown as CallState }
+}
+
 const FINAL: CallState['status'][] = ['ended', 'cancelled', 'failed']
 
 /** Join message posted in the meeting chat: people know the call is recorded. */
-export const JOIN_MESSAGE = (seller: string) =>
-  `Hi, I'm ${seller.split(/\s+/)[0]}'s notetaker from Otaku Solutions. This meeting is being recorded and transcribed for ${seller.split(/\s+/)[0]}'s notes.`
+export const JOIN_MESSAGE = (rep: string) =>
+  `Hi, I'm ${rep.split(/\s+/)[0]}'s notetaker from Otaku Solutions. This meeting is being recorded and transcribed for ${rep.split(/\s+/)[0]}'s notes.`
 
 /**
  * Calls: one per meeting the bot attends. Each change is saved to the store, so a
@@ -90,7 +102,7 @@ export class Calls {
   /** Loads saved calls. Call once at startup. */
   async load(): Promise<number> {
     if (!this.opts.store) return 0
-    const rows = await this.opts.store.all()
+    const rows = (await this.opts.store.all()).map(upgradeStored)
     for (const row of rows) this.calls.set(row.state.id, { ...row, listeners: new Set(), extractedTo: row.state.transcript.length, running: null, timer: null, finishing: null })
     return rows.length
   }
@@ -105,7 +117,7 @@ export class Calls {
       if (sameMeeting || existing.state.status !== 'scheduled') return existing.state
       await this.cancel(existing.state.id)
     }
-    // The seller's synced calendar may already have scheduled this meeting: the booking joins that call.
+    // The rep's synced calendar may already have scheduled this meeting: the booking joins that call.
     if (input.bookingId) {
       const twin = this.sameMeetingAs(input.meetingUrl, joinAt.getTime())
       if (twin) {
@@ -127,7 +139,7 @@ export class Calls {
         meetingUrl: input.meetingUrl,
         botName: entry.state.botName,
         joinAt,
-        joinMessage: JOIN_MESSAGE(input.seller.name),
+        joinMessage: JOIN_MESSAGE(input.rep.name),
         transcriptWebhookUrl: this.transcriptHook(entry),
         cameraPageUrl: this.screenUrl(id),
         metadata: this.botMetadata(entry.state),
@@ -150,8 +162,8 @@ export class Calls {
         meetingUrl: input.meetingUrl,
         prospect: input.prospect?.trim() || null,
         prospectEmail: input.prospectEmail?.trim().toLowerCase() || null,
-        seller: { name: input.seller.name, email: input.seller.email },
-        botName: input.botName?.trim() || this.opts.botName || defaultBotName(input.seller.name),
+        rep: { name: input.rep.name, email: input.rep.email },
+        botName: input.botName?.trim() || this.opts.botName || defaultBotName(input.rep.name),
         status: joinAt.getTime() > Date.now() + 60_000 ? 'scheduled' : 'joining',
         joinAt: joinAt.getTime(),
         bookingId: input.bookingId ?? null,
@@ -192,7 +204,7 @@ export class Calls {
     return {
       callId: s.id,
       agent: 'sales-call',
-      seller: s.seller.email,
+      rep: s.rep.email,
       source: s.source ?? 'link',
       ...(s.bookingId && { bookingId: s.bookingId }),
       ...(s.calendarEventId && { calendarEventId: s.calendarEventId }),
@@ -229,10 +241,10 @@ export class Calls {
     const calendar = await recall.getCalendar(calendarId)
     this.calendars.set(calendarId, calendar)
     const owner = calendar.platform_email?.toLowerCase() ?? null
-    const seller = owner ? this.opts.sellerForMailbox?.(owner) : undefined
-    if (!seller) {
-      console.warn('calendar sync skipped: mailbox is not a seller', { calendarId })
-      result.skipped.not_a_seller = 1
+    const rep = owner ? this.opts.repForMailbox?.(owner) : undefined
+    if (!rep) {
+      console.warn('calendar sync skipped: mailbox is not a rep', { calendarId })
+      result.skipped.not_a_rep = 1
       return result
     }
     const rule = this.opts.recordRule ?? { kind: 'off', tag: '', internalDomains: [] }
@@ -255,7 +267,7 @@ export class Calls {
         continue
       }
       const at = Date.parse(ev.start_time)
-      // Same meeting already scheduled another way (a hub booking, or another seller's calendar).
+      // Same meeting already scheduled another way (a hub booking, or another rep's calendar).
       const twin = this.sameMeetingAs(ev.meeting_url!, at)
       if (twin && twin !== mine) {
         if (!twin.state.calendarEventId) this.update(twin.state.id, { calendarEventId: ev.id })
@@ -272,7 +284,7 @@ export class Calls {
         entry = this.newEntry({
           meetingUrl: ev.meeting_url!,
           joinAt: new Date(at),
-          seller,
+          rep,
           prospect: guest?.name ?? null,
           prospectEmail: guest?.email ?? null,
           source: 'calendar',
@@ -301,7 +313,7 @@ export class Calls {
       meetingUrl: e.state.meetingUrl,
       botName: e.state.botName,
       joinAt: new Date(e.state.joinAt),
-      joinMessage: JOIN_MESSAGE(e.state.seller.name),
+      joinMessage: JOIN_MESSAGE(e.state.rep.name),
       transcriptWebhookUrl: this.transcriptHook(e),
       cameraPageUrl: this.screenUrl(e.state.id),
       metadata: this.botMetadata(e.state),
@@ -309,7 +321,7 @@ export class Calls {
     return config
   }
 
-  /** calendar.update: re-reads the calendar; a disconnect is told to its seller. */
+  /** calendar.update: re-reads the calendar; a disconnect is told to its rep. */
   async calendarUpdated(calendarId: string): Promise<RecallCalendar | null> {
     if (!this.opts.recall) return null
     const before = this.calendars.get(calendarId)
@@ -323,13 +335,13 @@ export class Calls {
     return cal
   }
 
-  /** The seller's connected calendars, as last read from Recall. */
+  /** The rep's connected calendars, as last read from Recall. */
   calendarsOf(email: string): RecallCalendar[] {
     return [...this.calendars.values()].filter((c) => c.platform_email?.toLowerCase() === email.toLowerCase())
   }
 
   /**
-   * The seller switches the bot off for one upcoming meeting. A calendar event's bot is
+   * The rep switches the bot off for one upcoming meeting. A calendar event's bot is
    * unlinked in Recall and later syncs leave it off; a booked or pasted meeting's bot is deleted.
    */
   async optOut(id: string): Promise<CallState | undefined> {
@@ -364,11 +376,11 @@ export class Calls {
     return [...this.calls.values()].filter((e) => e.state.bookingId === bookingId).sort((a, b) => b.state.startedAt - a.state.startedAt)[0]
   }
 
-  /** Calls this seller may see: their own, or everyone's for an admin. */
+  /** Calls this rep may see: their own, or everyone's for an admin. */
   list(viewer?: { email: string; admin: boolean }): CallState[] {
     return [...this.calls.values()]
       .map((e) => e.state)
-      .filter((s) => !viewer || viewer.admin || s.seller.email === viewer.email)
+      .filter((s) => !viewer || viewer.admin || s.rep.email === viewer.email)
       .sort((a, b) => b.joinAt - a.joinAt)
   }
 
@@ -465,7 +477,7 @@ export class Calls {
     if (next === 'waiting' || next === 'live') void this.sendLink(s.id)
   }
 
-  /** The seller's live-screen link, once per call, as soon as the bot is in the meeting or its waiting room. */
+  /** The rep's live-screen link, once per call, as soon as the bot is in the meeting or its waiting room. */
   async sendLink(id: string): Promise<void> {
     const e = this.calls.get(id)
     if (!e || !this.opts.dm || e.state.linkSentAt) return
@@ -474,7 +486,7 @@ export class Calls {
     const who = s.prospect ? ` with ${s.prospect}` : ''
     const waiting = s.status === 'waiting' ? ' It is in the waiting room: admit it.' : ''
     try {
-      await this.opts.dm(s.seller.email, `Your notetaker is in the meeting${who}.${waiting} Live screen: ${this.opts.publicUrl}/app/live/${id}`)
+      await this.opts.dm(s.rep.email, `Your notetaker is in the meeting${who}.${waiting} Live screen: ${this.opts.publicUrl}/app/live/${id}`)
     } catch (err) {
       console.error('live-screen link not sent', { callId: id, error: err instanceof Error ? err.message : String(err) })
     }
@@ -530,7 +542,7 @@ export class Calls {
           await writeMeetingNote(this.opts.crm, {
             email: e.state.prospectEmail,
             name: e.state.prospect ?? '',
-            title: `Meeting with ${e.state.seller.name}`,
+            title: `Meeting with ${e.state.rep.name}`,
             html: noteHtml(e.state, summary, transcript, this.opts.publicUrl),
             tag: 'Call: Held',
           })
@@ -550,8 +562,8 @@ export class Calls {
   addUtterance(id: string, u: Utterance) {
     const e = this.calls.get(id)
     if (!e) return
-    // Their lines are labelled SELLER for the model, matched by the seller's name in the meeting.
-    const line = { ...u, seller: isSeller(u, e.state.seller.name) }
+    // Their lines are labelled REP for the model, matched by the rep's name in the meeting.
+    const line = { ...u, rep: isRep(u, e.state.rep.name) }
     const live = ['scheduled', 'joining', 'waiting'].includes(e.state.status)
     this.update(id, { transcript: [...e.state.transcript, line], status: live ? 'live' : e.state.status })
     if (!e.state.linkSentAt) void this.sendLink(id)
@@ -607,8 +619,8 @@ export function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && crypto.timingSafeEqual(new Uint8Array(x), new Uint8Array(y))
 }
 
-/** The bot's name when the seller leaves it blank: "Tylan's notetaker". */
-export function defaultBotName(sellerName: string): string {
-  const first = sellerName.trim().split(/\s+/)[0] || 'Sales'
+/** The bot's name when the rep leaves it blank: "Tylan's notetaker". */
+export function defaultBotName(repName: string): string {
+  const first = repName.trim().split(/\s+/)[0] || 'Sales'
   return `${first}'s notetaker`
 }

@@ -6,8 +6,8 @@ export type Utterance = {
   text: string
   /** Seconds from the start of the recording. */
   at: number
-  /** Set by the call: true when the seller said it. */
-  seller?: boolean
+  /** Set by the call: true when the rep said it. */
+  rep?: boolean
 }
 
 type TranscriptEvent = {

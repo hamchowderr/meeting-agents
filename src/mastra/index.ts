@@ -1,6 +1,6 @@
 import { Mastra } from '@mastra/core'
 import { crmFromEnv } from '../crm/fluentcrm'
-import { sellerForMailbox, sellersFromEnv } from '../auth/sellers'
+import { repForMailbox, repsFromEnv } from '../auth/reps'
 import { ruleFromEnv } from '../recall/calendar'
 import { recallFromEnv } from '../recall/client'
 import { Calls } from '../sales/calls'
@@ -13,8 +13,8 @@ import { salesRoutes } from './routes'
 /**
  * Meeting agents. One Mastra server (Hono) for Coolify:
  * - /app/*            the web app: start page, co-pilot (/app/live/:id), bot camera (/app/screen/:id)
- * - /auth/*           seller sign-in: a code emailed through the hub, then a signed cookie
- * - /calls/*          seller API: each seller sees their own calls, admins see all
+ * - /auth/*           rep sign-in: a code emailed through the hub, then a signed cookie
+ * - /calls/*          rep API: each rep sees their own calls, admins see all
  * - /bookings         the hub's bookings snippet: schedule or cancel the bot for a booking
  * - /screen/:id/*     the prospect view, for the bot's camera page (per-call token)
  * - /recall/webhook   Recall's dashboard webhook: bot status, recording, transcript and calendar events
@@ -32,8 +32,8 @@ export const calls = new Calls({
   dm: slackFromEnv(),
   publicUrl,
   botName: process.env.BOT_NAME || undefined,
-  sellerForMailbox: (email) => sellerForMailbox(email),
-  recordRule: ruleFromEnv(sellersFromEnv().map((s) => s.email)),
+  repForMailbox: (email) => repForMailbox(email),
+  recordRule: ruleFromEnv(repsFromEnv().map((s) => s.email)),
 })
 
 // Bring back saved calls (scheduled bots, transcripts, notes) before serving.

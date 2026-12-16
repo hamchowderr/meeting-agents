@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { meetingPlatform } from '../../src/recall/platform'
 import { type CallStatus, type Me, api, statusLabel } from './api'
 
-type CallRow = { id: string; prospect: string | null; seller: string; status: CallStatus; startedAt: number; joinAt: number; booked: boolean; notes: string | null; crm: string | null; meetingUrl: string }
+type CallRow = { id: string; prospect: string | null; rep: string; status: CallStatus; startedAt: number; joinAt: number; booked: boolean; notes: string | null; crm: string | null; meetingUrl: string }
 
 const field = 'rounded-lg border border-line bg-paper px-3 py-2'
 const button = 'rounded-lg bg-navy px-4 py-2.5 font-bold text-white disabled:opacity-60'
@@ -125,7 +125,7 @@ function SendBot({ me }: { me: Me }) {
             <a key={c.id} href={`/app/live/${c.id}`} className="flex justify-between gap-3 rounded-xl border border-line bg-paper px-4 py-3 font-bold text-ink no-underline">
               <span>
                 {c.prospect ?? c.meetingUrl}
-                {me.admin && <span className="font-medium text-soft"> · {c.seller}</span>}
+                {me.admin && <span className="font-medium text-soft"> · {c.rep}</span>}
               </span>
               <span className="text-right text-soft">
                 {statusLabel(c.status, c.joinAt)}
@@ -148,7 +148,7 @@ const PLATFORM_HINT: Record<string, string> = {
   none: 'Paste a Zoom, Google Meet or Microsoft Teams meeting link.',
 }
 
-/** The seller's last bot name, kept in this browser only. */
+/** The rep's last bot name, kept in this browser only. */
 function savedBotName(): string | null {
   try {
     return localStorage.getItem('botName') || null

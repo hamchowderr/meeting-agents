@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import type { Lever, RankedOffer, Signals } from '../../src/sales/levers'
 
 export type Said = { value: number; quote: string; at: number }
-export type Utterance = { speakerId: number; speaker: string; isHost: boolean; text: string; at: number; seller?: boolean }
+export type Utterance = { speakerId: number; speaker: string; isHost: boolean; text: string; at: number; rep?: boolean }
 
 export type CopilotView = {
   id: string
   botId: string | null
   meetingUrl: string
   prospect: string | null
-  seller: { name: string; email: string }
+  rep: { name: string; email: string }
   botName: string
   status: CallStatus
   joinAt: number
@@ -68,7 +68,7 @@ export function statusLabel(status: CallStatus, joinAt: number): string {
 }
 
 export type ProspectView = {
-  seller: string
+  rep: string
   botName: string
   prospect: string | null
   showMath: boolean
