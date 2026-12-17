@@ -83,6 +83,16 @@ export function upgradeStored(row: StoredCall): StoredCall {
   return { ...row, state: { ...rest, rep, transcript: lines } as unknown as CallState }
 }
 
+/** Why the bot could not get into the meeting, in the rep's words, from Recall's `fatal` sub codes. */
+export const COULD_NOT_JOIN: Record<string, string> = {
+  meeting_password_incorrect: 'Zoom refused the passcode. The meeting link has no passcode in it (no "?pwd="): send invites with Zoom\'s full join link, or turn on "Embed passcode in invite link" in Zoom.',
+  meeting_link_invalid: 'The meeting link does not work: the meeting does not exist or the link is wrong.',
+  meeting_link_expired: 'The meeting link has expired.',
+  meeting_requires_sign_in: 'The meeting only lets signed-in users join, so the notetaker could not get in.',
+  meeting_locked: 'The meeting was locked, so the notetaker could not get in.',
+  meeting_full: 'The meeting was full, so the notetaker could not get in.',
+}
+
 /** Why the bot left by itself, in the rep's words. Other sub codes need no note. */
 export const LEFT_BECAUSE: Record<string, string> = {
   timeout_exceeded_waiting_room: 'Nobody let the notetaker in from the waiting room, so it left after 10 minutes.',
@@ -513,10 +523,24 @@ export class Calls {
     const left = code === 'call_ended' && subCode ? LEFT_BECAUSE[subCode] : undefined
     this.update(s.id, {
       status: next,
-      ...(code === 'fatal' && { error: `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }),
+      ...(code === 'fatal' && { error: (subCode && COULD_NOT_JOIN[subCode]) ?? `The bot could not stay in the meeting (${subCode ?? 'fatal'}).` }),
       ...(left && { error: left }),
     })
     if (next === 'waiting' || next === 'live') void this.sendLink(s.id)
+    if (code === 'fatal') void this.sendFailure(s.id)
+  }
+
+  /** Tells the rep the notetaker is not on their call, with Recall's reason in plain words. */
+  async sendFailure(id: string): Promise<void> {
+    const e = this.calls.get(id)
+    if (!e || !this.opts.notify) return
+    const s = e.state
+    const who = s.prospect ? ` with ${s.prospect}` : ''
+    try {
+      await this.opts.notify(s.rep.email, { kind: 'bot_failed', text: `Your notetaker could not join the meeting${who}. ${s.error ?? ''}`.trim(), callId: id, link: `${this.opts.publicUrl}/app/live/${id}` })
+    } catch (err) {
+      console.error('failure notice not sent', { callId: id, error: err instanceof Error ? err.message : String(err) })
+    }
   }
 
   /** The rep's live-screen link, once per call, as soon as the bot is in the meeting or its waiting room. */

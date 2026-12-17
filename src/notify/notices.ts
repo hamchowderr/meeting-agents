@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { type Client, createClient } from '@libsql/client'
 import type { SendDm } from './slack'
 
-export type NoticeKind = 'bot_in' | 'notes_ready' | 'calendar_disconnected'
+export type NoticeKind = 'bot_in' | 'bot_failed' | 'notes_ready' | 'calendar_disconnected'
 
 /** One notice to one rep. The app is where every notice lives; Slack is an extra copy. */
 export type Notice = {
