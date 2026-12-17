@@ -304,4 +304,23 @@ describe('leaving on its own', () => {
     calls.botStatus('bot_1', 'call_ended', 'call_ended_by_host')
     expect(calls.get(s.id)).toMatchObject({ status: 'ended', error: null })
   })
+
+  it('tells the rep in the app why the bot could not join a passcode-protected Zoom', async () => {
+    const notices = new Notices({ channels: [] })
+    const calls = new Calls({ recall: fakeRecall() as never, extractor: async () => none, notify: notices.notify, publicUrl: 'https://sales.example', debounceMs: 0 })
+    const s = await calls.start({ meetingUrl: 'https://zoom.us/j/6055679810', joinAt: new Date(Date.now() + 3600_000), prospect: 'Ridge Flooring', rep: { name: 'Sam Rep', email: 'rep@example.com' } })
+    calls.botStatus('bot_1', 'joining_call', null)
+    calls.botStatus('bot_1', 'fatal', 'meeting_password_incorrect')
+    expect(calls.get(s.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/pwd=/) })
+    await vi.waitFor(async () => expect(await notices.list('rep@example.com')).toHaveLength(1))
+    const [n] = await notices.list('rep@example.com')
+    expect(n).toMatchObject({ kind: 'bot_failed', callId: s.id, text: expect.stringMatching(/could not join the meeting with Ridge Flooring\. Zoom refused the passcode/) })
+  })
+
+  it('keeps Recall\'s code in the note for a failure it does not describe', async () => {
+    const calls = new Calls({ recall: fakeRecall() as never, extractor: async () => none, publicUrl: 'https://sales.example', debounceMs: 0 })
+    const s = await calls.start({ meetingUrl: 'https://meet.google.com/abc', joinAt: new Date(Date.now() + 3600_000), rep: { name: 'Sam Rep', email: 'rep@example.com' } })
+    calls.botStatus('bot_1', 'fatal', 'some_new_code')
+    expect(calls.get(s.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('some_new_code') })
+  })
 })
