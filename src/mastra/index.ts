@@ -9,6 +9,7 @@ import { meetingSummaryAgent, modelSummarizer } from '../sales/summary'
 import { Notices, noticeStoreFromEnv } from '../notify/notices'
 import { slackFromEnv } from '../notify/slack'
 import { callStoreFromEnv } from '../store/calls-db'
+import { inDevelopment, onlyOwnRoutes } from './own-routes'
 import { salesRoutes } from './routes'
 
 /**
@@ -47,11 +48,16 @@ const loaded = await calls.load().catch((e) => {
 })
 console.log(`meeting agents: ${loaded} saved calls loaded`)
 
+const routes = salesRoutes(calls, { notices })
+
 export const mastra = new Mastra({
   agents: { salesCallAgent, meetingSummaryAgent },
   server: {
     port: Number(process.env.PORT ?? 4111),
     host: process.env.HOST ?? '0.0.0.0',
-    apiRoutes: salesRoutes(calls, { notices }),
+    apiRoutes: routes,
   },
 })
+
+// Set here and not in `server.middleware`, which runs after some of Mastra's routes are already in place.
+if (!inDevelopment()) mastra.setServerMiddleware([onlyOwnRoutes(routes)])
